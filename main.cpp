@@ -18,6 +18,18 @@ enum CombatantType{
     ENEMY
 };
 
+enum PokerHandType{
+    HIGH_CARD,
+    PAIR,
+    TWO_PAIR,
+    THREE_OF_A_KIND,
+    STRAIGHT,
+    FLUSH,
+    FULL_HOUSE,
+    FOUR_OF_A_KIND,
+    STRAIGHT_FLUSH
+};
+
 struct Card{
     int rank;  //2-10 normal number ranks |11, 12, 13 are the jack, queen and king| 14 = ace
     Suit suit;
@@ -33,6 +45,16 @@ struct Card{
             case CLUBS: cout << "CLUBS" << endl; break;
             default: break;
         }
+    }
+};
+
+struct HandResult{
+    PokerHandType pType;
+    int mult;
+    bool scoringCard[5];
+
+    HandResult(): pType(HIGH_CARD), mult(1){
+        for(int i=0; i<5; i++) scoringCard[i] = false;
     }
 };
 
@@ -75,7 +97,7 @@ class DrawPile{  //queue
 
         void displayDrawPile(){
             for(int i=0; i<count; i++){
-                int index = (i+1)%52; //since we're dealing with a circular queue
+                int index = (front+i)%52; //since we're dealing with a circular queue
                 cards[index].displayCard();
             }
         }
@@ -179,7 +201,8 @@ class Combatant{
     DiscardPile discPile;
     Hand hand;
     CombatantType ct;
-    int health, maxHealth;
+    Card playedCards[5]; //where our cards get resolved
+    int health, maxHealth, playedCount;
 
     public:
         Combatant(CombatantType c, int h); //constructor defined outside the class
@@ -189,7 +212,7 @@ class Combatant{
 
         void takeDamage(int dmg){
             health -= dmg;
-            if(dmg >= health) health = 0;
+            if(health < 0) health = 0;
         }
 
         //lifesteal implementation
@@ -198,12 +221,27 @@ class Combatant{
             if(health >= maxHealth) health = maxHealth;
         }
 
+        void discardPlayed(){
+            for(int i=0; i<playedCount; i++){
+                discPile.push(playedCards[i]);
+            }
+
+            playedCount = 0;
+        }
+
+        //getters
         Hand& getHand(){return hand;}
         DrawPile& getDP(){return drawPile;}
         DiscardPile& getDiscard(){return discPile;}
         int getHealth(){return health;}
         int getMaxHealth(){return maxHealth;}
         CombatantType getType(){return ct;}
+        int getPlayedCount(){return playedCount;}
+
+        Card getPlayedCard(int index){
+            if(index < 0 || index >=playedCount) return Card(); //return a NULL card
+            return playedCards[index];  
+        }
 };
 
 //HELPER FUNCTIONS
@@ -227,7 +265,7 @@ void shuffleDeck(Card deck[], int size){
 }
 
 //constructor
-Combatant::Combatant(CombatantType c, int h): ct(c), health(h), maxHealth(h), hand(c == PLAYER?"PLAYER":"ENEMY"){
+Combatant::Combatant(CombatantType c, int h): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0){
     Card deck[52];
 
     createDeck(deck);
@@ -314,6 +352,187 @@ void handlePlayerHandInput(Hand &h){
     }
 }
 
+HandResult evaluateHand(Card cards[], int count){
+    HandResult result;
+    if(count <=0) return result;
+
+    //Finding how many times each card occurs
+    int rankCount[15] = {0};
+    int suitCount[5] = {0};
+    for(int i=0; i<count; i++) rankCount[cards[i].rank]++;  //similar to count sort shenanigans
+    for(int i=0; i<count; i++) suitCount[cards[i].suit]++;
+
+    //HIGH CARD EVALUATION
+    int highestIndex = 0;
+
+    for(int i=0; i<count; i++){  //this loop checks for the highest ranking card
+        if(cards[i].rank > cards[highestIndex].rank) highestIndex = i;   
+    }
+    result.scoringCard[highestIndex] = true; //the highest card found will score
+
+    //STRAIGHT FLUSH EVALUATION
+    int flushSuit = -1;
+    bool isStraight = false;
+
+    for(int suit=HEARTS; suit<=CLUBS; suit++){
+        if(suitCount[suit] == 5){
+            flushSuit = suit;
+            break;
+        }
+    }
+
+    for(int rank=2; rank<=10; rank++){  //till 10 so that no out of bounds issue
+        if(rankCount[rank] > 0 && rankCount[rank+1] > 0 && rankCount[rank+2] > 0 && rankCount[rank+3] > 0 && rankCount[rank+4] > 0){
+            isStraight = true;
+            break;
+        }
+    }
+
+    if(flushSuit != -1 && isStraight){
+        result.pType = STRAIGHT_FLUSH;
+        result.mult = 10;
+
+        for(int i=0; i<count; i++) result.scoringCard[i] = true;
+        return result;
+    }
+
+    //FULL HOUSE EVALUATION
+    int threeRank = -1;
+    int pairRank = -1;
+
+    for(int rank=2; rank<=14; rank++){
+        if(rankCount[rank] == 3) threeRank = rank;
+        if(rankCount[rank] == 2) pairRank = rank;
+    }
+
+    if(threeRank != -1 && pairRank != -1){
+        result.pType = FULL_HOUSE;
+        result.mult = 6;
+
+        for(int i=0; i<count; i++) result.scoringCard[i] = true;
+        return result;
+    }
+
+    //FLUSH EVALUATION
+    flushSuit = -1;
+
+    for(int suit=HEARTS; suit<=CLUBS; suit++){
+        if(suitCount[suit] == 5){
+            flushSuit = suit;
+            break;
+        }
+    }
+
+    if(flushSuit != -1){
+        result.pType = FLUSH;
+        result.mult = 5;
+
+        for(int i=0; i<count; i++) result.scoringCard[i] = true;
+        return result;
+    }
+
+    //STRAIGHT EVALUATION
+    isStraight = false;
+
+    for(int rank=2; rank<=10; rank++){  //till 10 so that no out of bounds issue
+        if(rankCount[rank] > 0 && rankCount[rank+1] > 0 && rankCount[rank+2] > 0 && rankCount[rank+3] > 0 && rankCount[rank+4] > 0){
+            isStraight = true;
+            break;
+        }
+    }
+
+    if(isStraight){
+        result.pType = STRAIGHT;
+        result.mult = 5;
+
+        for(int i=0; i<count; i++) result.scoringCard[i] = true;  //we don't need to do the settings all false thing here since ALL 5 CARDS SCORE
+        return result;
+    }
+
+    //FOUR OF A KIND EVALUATION
+    int fourRank = -1;
+
+    for(int rank=2; rank<=14; rank++){
+        if(rankCount[rank] == 4) fourRank = rank;
+    }
+
+    if(fourRank != -1){
+        result.pType = FOUR_OF_A_KIND;
+        result.mult = 8;
+
+        for(int i=0; i<5; i++) result.scoringCard[i] = false;  //undoing any previously scored cards when detecting prev hand possibilities
+        for(int i=0; i<count; i++){
+            if(cards[i].rank == fourRank) result.scoringCard[i] = true;
+        }
+
+        return result;
+    }
+
+    //THREE OF A KIND EVALUATION
+    threeRank = -1;
+
+    for(int rank=2; rank<=14; rank++){
+        if(rankCount[rank] == 3) threeRank = rank;
+    }
+
+    if(threeRank != -1){
+        result.pType = THREE_OF_A_KIND;
+        result.mult = 4;
+
+        for(int i=0; i<5; i++) result.scoringCard[i] = false;  //undoing any previously scored cards when detecting prev hand possibilities
+        for(int i=0; i<count; i++){
+            if(cards[i].rank == threeRank) result.scoringCard[i] = true;
+        }
+
+        return result;
+    }
+
+    //TWO PAIR EVALUATION
+    int pairRanks[2] = {-1, -1};
+    int pairCount = 0;
+
+    for(int rank=2; rank<=14; rank++){
+        if(rankCount[rank] == 2){
+            pairRanks[pairCount] = rank;
+            pairCount++;
+        }
+    }
+
+    if(pairCount == 2){
+        result.pType = TWO_PAIR;
+        result.mult = 3;
+
+        for(int i=0; i<5; i++) result.scoringCard[i] = false;
+        for(int i=0; i<count; i++){
+            if(cards[i].rank == pairRanks[0] || cards[i].rank == pairRanks[1]) result.scoringCard[i] = true;
+        }
+
+        return result;
+    }
+
+    //PAIR EVALUATION
+    pairRank = -1;  //rank of the card that is a pair (2, 3, 4... A which is 14 for now)
+    for(int rank=2; rank<=14; rank++){  //check possible match for each card
+        if(rankCount[rank] == 2) pairRank = rank;
+    }
+
+    if(pairRank != -1){
+        result.pType = PAIR;
+        result.mult = 2;
+
+        for(int i=0; i<5; i++) result.scoringCard[i] = false;
+        for(int i=0; i<count; i++){
+                if(cards[i].rank == pairRank) result.scoringCard[i] = true;
+        }
+    }
+
+    return result;
+}
+
+int calcDamage(Card cards[], int count, HandResult result){
+
+}
+
 void drawPlayerHand(Hand &h){
     const int CARD_WIDTH = 110;
     const int CARD_HEIGHT = 150;
@@ -359,21 +578,20 @@ void drawPlayButton(Rectangle playButton){
     DrawText("PLAY", playButton.x + 62, playButton.y + 15, 25, WHITE);
 }
 
-void playSelectedCards(Hand &h, DiscardPile &d){
-    for(int i = h.getCount() - 1; i >= 0; i--){  //checking cards from right to left
-        if(h.isSelected(i)){
-            Card playerCard = h.removeCard(i);
-            d.push(playerCard);
+void Combatant::playSelected(){
+    for(int i=hand.getCount()-1; i>=0; i--){
+        if(hand.isSelected(i)){
+            if(playedCount < 5){
+                playedCards[playedCount++] = hand.removeCard(i);
+            }
         }
     }
 }
 
-void Combatant::playSelected(){
-    playSelectedCards(hand, discPile);
-}
-
 //MAIN FUNCTION
 int main(){
+    HandResult result;
+
     InitWindow(1280, 720, "Untitled Cardlike");
     SetTargetFPS(60);
     srand(time(0)); //seeding the randomizer
@@ -391,6 +609,35 @@ int main(){
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
+                    
+                    //evaluating the player's hand
+                    Card played[5];
+                    for(int i=0; i<player.getPlayedCount(); i++) played[i] = player.getPlayedCard(i);
+
+                    result = evaluateHand(played, player.getPlayedCount());
+
+                        switch(result.pType){
+                            case HIGH_CARD: cout << "HIGH CARD DETECTED!" << endl; break;
+                            case PAIR: cout << "PAIR DETECTED!" << endl; break;
+                            case TWO_PAIR: cout << "TWO PAIR DETECTED!" << endl; break;
+                            case THREE_OF_A_KIND: cout << "THREE OF A KIND DETECTED!" << endl; break;
+                            case FOUR_OF_A_KIND: cout << "FOUR OF A KIND OF A KIND DETECTED!" << endl; break;
+                            case STRAIGHT: cout << "STRAIGHT DETECTED!" << endl; break;
+                            case FLUSH: cout << "FLUSH DETECTED!" << endl; break;
+                            case FULL_HOUSE: cout << "FULL HOUSE DETECTED!" << endl; break;
+                            case STRAIGHT_FLUSH: cout << "STRAIGHT FLUSH DETECTED!" << endl; break;
+                            default: break;
+                        }
+
+                        cout << "Scoring cards:\n";
+                        for(int i=0; i<5; i++){
+                            if(result.scoringCard[i]){
+                                played[i].displayCard();
+                            }
+                        }
+                        cout << "\nMultiplier: " << result.mult << endl << endl;
+
+                    player.discardPlayed();
                     player.drawTillFull();
                 }
             }
