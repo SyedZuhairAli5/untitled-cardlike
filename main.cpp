@@ -31,6 +31,12 @@ enum PokerHandType{
     STRAIGHT_FLUSH
 };
 
+enum BattleState{
+    PLAYER_TURN,
+    PLAYER_WON,
+    PLAYER_LOST
+};
+
 struct Card{
     int rank;  //2-10 normal number ranks |11, 12, 13 are the jack, queen and king| 14 = ace
     Suit suit;
@@ -183,6 +189,19 @@ class Hand{
             return temp;
         }
 
+        int getSelectedCards(Card selectedCards[]){
+            int selectedCount = 0;
+
+            for(int i=0; i<count; i++){
+                if(cardSelected[i]){
+                    selectedCards[selectedCount] = hand[i];
+                    selectedCount++;
+                }
+            }
+
+            return selectedCount;
+        }        
+
         int getCount(){return count;}
         bool isEmpty(){return count == 0;}
         bool isFull(){return count == 8;}
@@ -256,9 +275,11 @@ class Combatant{
     CombatantType ct;
     Card playedCards[5]; //where our cards get resolved
     int health, maxHealth, playedCount;
+    int bleedResist, bleedMeter;
+    int burnResist, burnMeter;
 
     public:
-        Combatant(CombatantType c, int h); //constructor defined outside the class
+        Combatant(CombatantType c, int h, int bR, int bnR); //constructor defined outside the class
 
         void drawTillFull();
         void playSelected();
@@ -274,6 +295,30 @@ class Combatant{
         void heal(int amnt){
             health += amnt;
             if(health >= maxHealth) health = maxHealth;
+        }
+
+        void addBleed(int amount){
+            if(bleedMeter < bleedResist) bleedMeter += amount;
+        }
+
+        void applyBleed(){
+            int bleedDmg = 0;
+            if(bleedMeter >= bleedResist) bleedDmg = maxHealth * 0.2;  //20% of max HP
+            takeDamage(bleedDmg);
+            bleedMeter = 0;
+            bleedResist += 5;
+        }
+
+        void addBurn(int amount){
+            if(burnMeter < burnResist) burnMeter += amount;
+        }
+
+        void applyBurn(){
+            if(burnMeter >= burnResist){
+                int burnDmg = maxHealth * 0.4;
+                takeDamage(burnDmg);
+                burnMeter = 0;
+            }
         }
 
         void discardPlayed(){
@@ -292,10 +337,19 @@ class Combatant{
         int getMaxHealth(){return maxHealth;}
         CombatantType getType(){return ct;}
         int getPlayedCount(){return playedCount;}
+        int getBleedMeter(){return bleedMeter;}
+        int getBleedResist(){return bleedResist;}
+        int getBurnMeter(){ return burnMeter; }
+        int getBurnResist(){ return burnResist; }
 
         Card getPlayedCard(int index){
             if(index < 0 || index >=playedCount) return Card(); //return a NULL card
             return playedCards[index];  
+        }
+
+        string getCombatantName(){
+            if(ct == PLAYER) return "PLAYER";
+            return "ENEMY";
         }
 };
 
@@ -320,9 +374,8 @@ void shuffleDeck(Card deck[], int size){
 }
 
 //constructor
-Combatant::Combatant(CombatantType c, int h): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0){
+Combatant::Combatant(CombatantType c, int h, int bR, int bnR): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0), bleedResist(bR),bleedMeter(0), burnResist(bnR), burnMeter(0){
     Card deck[52];
-
     createDeck(deck);
     shuffleDeck(deck, 52);
     drawPile.initialize(deck);
@@ -603,6 +656,81 @@ int calcDamage(Card cards[], int count, HandResult result){
     return baseDmg * result.mult;
 }
 
+//CARD SUIT EFFECTS!!!!!
+void calcHeartsHealing(Card cards[], int count, HandResult result, Combatant &attacker){
+    int healing = 0;
+
+    for(int i=0; i<count; i++){
+        if(result.scoringCard[i] && cards[i].suit == HEARTS) healing += cards[i].rank;
+    }
+
+    if(healing == 0) return;
+
+    healing *= result.mult;
+    healing /= 2;
+    attacker.heal(healing);
+    cout << "HEARTS LIFESTEAL ACTIVATED!" << endl;
+    cout << attacker.getCombatantName() << " HEALED: " << healing << " HP" << endl;
+    cout << attacker.getCombatantName() << " HP: " << attacker.getHealth() << "/" << attacker.getMaxHealth() << endl;
+}
+
+void calcDiamondsBleed(Card cards[], int count, HandResult result, Combatant &target){
+    for(int i=0; i<count; i++){
+        if(result.scoringCard[i] && cards[i].suit == DIAMONDS) target.addBleed(cards[i].rank);
+    }
+
+    if(target.getBleedMeter() < target.getBleedResist()) return;
+    target.applyBleed();
+    cout << "DIAMONDS BLEED ACTIVATED!" << endl;
+    cout << target.getCombatantName() << " HP: " << target.getHealth() << "/" << target.getMaxHealth() << endl;
+}
+
+void calcSpadeBurn(Card cards[], int count, HandResult result, Combatant &target){  //basically a stronger version of bleed but harder to proc
+    for(int i=0; i<count; i++){
+        if(result.scoringCard[i] && cards[i].suit == SPADES) target.addBurn(cards[i].rank);
+    }
+
+    if(target.getBurnMeter() < target.getBurnResist()) return;
+    target.applyBurn();
+    cout << "SPADES BURN ACTIVATED!" << endl;
+    cout << target.getCombatantName() << " HP: " << target.getHealth() << "/" << target.getMaxHealth() << endl;
+}
+
+string getHandTypeName(PokerHandType type){
+    switch(type){
+        case HIGH_CARD: return "HIGH CARD";
+        case PAIR: return "PAIR";
+        case TWO_PAIR: return "TWO PAIR";
+        case THREE_OF_A_KIND: return "THREE OF A KIND";
+        case STRAIGHT: return "STRAIGHT";
+        case FLUSH: return "FLUSH";
+        case FULL_HOUSE: return "FULL HOUSE";
+        case FOUR_OF_A_KIND: return "FOUR OF A KIND";
+        case STRAIGHT_FLUSH: return "STRAIGHT FLUSH";
+        default: return "";
+    }
+}
+
+void drawHandPreview(Hand &hand){
+    Card selectedCards[5];
+    int selectedCount = hand.getSelectedCards(selectedCards);
+
+    if(selectedCount == 0){
+        DrawText("NO CARDS SELECTED", 390, 310, 22, WHITE);
+        return;
+    }
+
+    HandResult preview = evaluateHand(selectedCards, selectedCount);
+    int dmg = calcDamage(selectedCards, selectedCount, preview);
+    string handName = getHandTypeName(preview.pType);
+
+    DrawText(handName.c_str(), 500, 285, 30, YELLOW);
+    string multiplier = "MULTIPLIER: x" + to_string(preview.mult);
+    DrawText(multiplier.c_str(), 500, 325, 22, WHITE);
+    string damageText = "POTENTIAL DAMAGE: " + to_string(dmg);
+    DrawText(damageText.c_str(), 500, 360, 25, GREEN);
+}
+
 void generateCombinations(Hand &hand, Card currCards[], int currIndices[], int currCount, int start, BestMove &best){
     if(currCount > 0){  //evaluate the current combination
         HandResult result = evaluateHand(currCards, currCount);
@@ -716,8 +844,11 @@ int main(){
     srand(time(0)); //seeding the randomizer
 
     //hands and filling hands
-    Combatant player(PLAYER, 300);
-    Combatant enemy(ENEMY, 300);
+    Combatant player(PLAYER, 300, 10, 15);
+    Combatant enemy(ENEMY, 300, 10, 15);
+
+    //battle state
+    BattleState battleState = PLAYER_TURN;
 
     player.drawTillFull();
     enemy.drawTillFull();    
@@ -730,7 +861,7 @@ int main(){
 
         Vector2 mousePos = GetMousePosition();
 
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT)){
+        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && battleState == PLAYER_TURN){
             
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.getHand().getSelectedCount() > 0){
@@ -743,20 +874,9 @@ int main(){
 
                     result = evaluateHand(played, player.getPlayedCount());
                     int damage = calcDamage(played, player.getPlayedCount(), result);
-
-                    switch(result.pType){
-                        case HIGH_CARD: cout << "HIGH CARD DETECTED!" << endl; break;
-                        case PAIR: cout << "PAIR DETECTED!" << endl; break;
-                        case TWO_PAIR: cout << "TWO PAIR DETECTED!" << endl; break;
-                        case THREE_OF_A_KIND: cout << "THREE OF A KIND DETECTED!" << endl; break;
-                        case FOUR_OF_A_KIND: cout << "FOUR OF A KIND OF A KIND DETECTED!" << endl; break;
-                        case STRAIGHT: cout << "STRAIGHT DETECTED!" << endl; break;
-                        case FLUSH: cout << "FLUSH DETECTED!" << endl; break;
-                        case FULL_HOUSE: cout << "FULL HOUSE DETECTED!" << endl; break;
-                        case STRAIGHT_FLUSH: cout << "STRAIGHT FLUSH DETECTED!" << endl; break;
-                        default: break;
-                    }
-
+                    
+                    cout << getHandTypeName(result.pType) << " DETECTED!" << endl;
+ 
                     cout << "Scoring cards:\n";
                     for(int i=0; i<player.getPlayedCount(); i++){
                         if(result.scoringCard[i]){
@@ -769,8 +889,15 @@ int main(){
                     enemy.takeDamage(damage);
                     cout << "ENEMY HP: " << enemy.getHealth() << "/" << enemy.getMaxHealth() << endl << endl;
 
+                    calcHeartsHealing(played, player.getPlayedCount(), result, player);
+                    calcDiamondsBleed(played, player.getPlayedCount(), result, enemy);
+                    calcSpadeBurn(played, player.getPlayedCount(), result, enemy);
+
+                    //check if enemy is defeat
+                    if(enemy.getHealth() <= 0) battleState = PLAYER_WON;
+
                     //ENEMY RETALIATION
-                    if(enemy.getHealth() > 0){
+                    if(battleState == PLAYER_TURN){
                         cout << "\n--------ENEMY TURN--------\n" << endl;
                         enemy.enemySmartPlay();
                         Card enemyPlayed[5];
@@ -779,18 +906,7 @@ int main(){
                         HandResult enemyResult = evaluateHand(enemyPlayed, enemy.getPlayedCount());
                         int enemyDmg = calcDamage(enemyPlayed, enemy.getPlayedCount(), enemyResult);
 
-                        switch(enemyResult.pType){
-                        case HIGH_CARD: cout << "HIGH CARD DETECTED!" << endl; break;
-                        case PAIR: cout << "PAIR DETECTED!" << endl; break;
-                        case TWO_PAIR: cout << "TWO PAIR DETECTED!" << endl; break;
-                        case THREE_OF_A_KIND: cout << "THREE OF A KIND DETECTED!" << endl; break;
-                        case FOUR_OF_A_KIND: cout << "FOUR OF A KIND OF A KIND DETECTED!" << endl; break;
-                        case STRAIGHT: cout << "STRAIGHT DETECTED!" << endl; break;
-                        case FLUSH: cout << "FLUSH DETECTED!" << endl; break;
-                        case FULL_HOUSE: cout << "FULL HOUSE DETECTED!" << endl; break;
-                        case STRAIGHT_FLUSH: cout << "STRAIGHT FLUSH DETECTED!" << endl; break;
-                        default: break;
-                    }
+                        cout << getHandTypeName(enemyResult.pType) << " DETECTED!" << endl;
 
                         cout << "Scoring cards:\n";
                         for(int i=0; i<enemy.getPlayedCount(); i++){
@@ -804,6 +920,12 @@ int main(){
                         player.takeDamage(enemyDmg);
                         cout << "PLAYER HP: " << player.getHealth() << "/" << player.getMaxHealth() << endl << endl;
 
+                        calcHeartsHealing(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy);
+                        calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
+                        calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
+
+                        if(player.getHealth() <= 0) battleState = PLAYER_LOST;
+
                         enemy.discardPlayed();
                         enemy.drawTillFull();
                     }
@@ -811,10 +933,10 @@ int main(){
                     player.discardPlayed();
                     player.drawTillFull();
 
-                    if(enemy.getHealth() == 0){
+                    if(battleState == PLAYER_WON){
                         cout << "\nENEMY DEFEATED! YOU WIN!" << endl;
                     }
-                    if(player.getHealth() == 0){
+                    if(battleState == PLAYER_LOST){
                         cout << "\nYOU HAVE BEEN DEFEATED!" << endl;
                     }
 
@@ -828,9 +950,25 @@ int main(){
         BeginDrawing();
 
         ClearBackground(DARKGREEN);
-        drawSortButtons({330, 420, 180, 55}, {770, 420, 180, 55});
-        drawPlayButton({550, 420, 180, 55});
-        drawPlayerHand(player.getHand());
+
+        if(battleState == PLAYER_TURN){
+            drawHandPreview(player.getHand());
+            drawSortButtons({330, 420, 180, 55}, {770, 420, 180, 55});
+            drawPlayButton({550, 420, 180, 55});
+            drawPlayerHand(player.getHand());
+        }
+
+        else if(battleState == PLAYER_WON){
+            DrawRectangle(0, 0, 1280, 720, Fade(BLACK, 0.7f));
+            DrawText("VICTORY!", 490, 280, 60, GOLD);
+            DrawText("THE ENEMY HAS BEEN DEFEATED", 390, 360, 25, WHITE);
+        }
+
+        else if(battleState == PLAYER_LOST){
+            DrawRectangle(0, 0, 1280, 720, Fade(BLACK, 0.7f));
+            DrawText("DEFEAT!", 510, 280, 60, RED);
+            DrawText("YOU HAVE BEEN DEFEATED", 405, 360, 25, WHITE);
+        }
         
         EndDrawing();
     }
