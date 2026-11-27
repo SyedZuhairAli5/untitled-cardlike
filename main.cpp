@@ -4,6 +4,7 @@
 #include <ctime>
 using namespace std;
 
+
 //ENUMS AND STRUCTS
 enum Suit{
     NONE,
@@ -56,6 +57,19 @@ struct HandResult{
     HandResult(): pType(HIGH_CARD), mult(1){
         for(int i=0; i<5; i++) scoringCard[i] = false;
     }
+};
+
+struct BestMove{  //for the enemy to play decent poker hands
+    int indices[5]; //pos of the chosen cards in the enemy's hand
+    int count;
+    int damage;
+    int mult;
+    PokerHandType type;
+
+    BestMove(): count(0), damage(0), mult(0), type(HIGH_CARD){
+        for(int i=0; i<5; i++) indices[i] = -1;
+    }
+
 };
 
 //CLASSES
@@ -188,6 +202,45 @@ class Hand{
             return total;
         }
 
+        void sortByRank(){
+            for(int i=0; i<count; i++){
+                for(int j=0; j<count-i-1; j++){
+                    if(hand[j].rank < hand[j+1].rank){  //swap if rank is lower: descending order
+                        Card temp = hand[j];
+                        hand[j] = hand[j+1];
+                        hand[j+1] = temp;
+
+                        //swap selection flags as well
+                        bool tempSelected = cardSelected[j];
+                        cardSelected[j] = cardSelected[j+1];
+                        cardSelected[j+1] = tempSelected; 
+                    }
+                }
+            }
+        }
+
+        void sortBySuit(){
+            for(int i=0; i<count; i++){
+                for(int j=0; j<count-i-1; j++){
+                    bool shouldSwap = false;
+
+                    if(hand[j].suit < hand[j+1].suit) shouldSwap = true;
+                    else if(hand[j].suit == hand[j+1].suit && hand[j].rank < hand[j+1].rank) shouldSwap = true;
+                    
+                    if(shouldSwap){
+                        Card temp = hand[j];
+                        hand[j] = hand[j+1];
+                        hand[j+1] = temp;
+
+                        //swap selection flags as well
+                        bool tempSelected = cardSelected[j];
+                        cardSelected[j] = cardSelected[j+1];
+                        cardSelected[j+1] = tempSelected; 
+                    }
+                }
+            }
+        }
+
         void displayHand(){
             cout << name << "'s Hand\n-----------------\n";
             for(int i=0; i<count; i++){
@@ -209,6 +262,8 @@ class Combatant{
 
         void drawTillFull();
         void playSelected();
+        void enemyPlayRandom(int maxCards);
+        void enemySmartPlay();
 
         void takeDamage(int dmg){
             health -= dmg;
@@ -349,6 +404,15 @@ void handlePlayerHandInput(Hand &h){
                 break;
             }
         }
+    }
+}
+
+void Combatant::enemyPlayRandom(int maxCards){
+    int cardsToPlay = rand() % maxCards +1;
+
+    while(playedCount < cardsToPlay && hand.getCount() > 0){
+        int index = rand() % hand.getCount();
+        playedCards[playedCount++] = hand.removeCard(index);
     }
 }
 
@@ -530,7 +594,51 @@ HandResult evaluateHand(Card cards[], int count){
 }
 
 int calcDamage(Card cards[], int count, HandResult result){
+    int baseDmg = 0;
 
+    for(int i=0; i<count; i++){
+        if(result.scoringCard[i]) baseDmg +=cards[i].rank;
+    }
+
+    return baseDmg * result.mult;
+}
+
+void generateCombinations(Hand &hand, Card currCards[], int currIndices[], int currCount, int start, BestMove &best){
+    if(currCount > 0){  //evaluate the current combination
+        HandResult result = evaluateHand(currCards, currCount);
+        int damage = calcDamage(currCards, currCount, result);
+
+        //check if the damage just calculated is stronger than the strongest hand found so far
+        if(damage > best.damage){
+            best.damage = damage;
+            best.count = currCount;
+            best.mult = result.mult;
+            best.type = result.pType;
+
+            //save the indices of the of the cards that produced this damage
+            for(int i=0; i<currCount; i++) best.indices[i] = currIndices[i];
+        }
+    }
+
+    if(currCount == 5) return;  //stop if cards selected = 5
+    for(int i=start; i<hand.getCount(); i++){
+        currCards[currCount] = hand.getCard(i);
+        currIndices[currCount] = i;
+
+        generateCombinations(hand, currCards, currIndices, currCount+1, i+1, best);
+    }
+}
+
+void Combatant::enemySmartPlay(){
+    Card currCards[5];
+    int currIndices[5];
+    BestMove best;
+
+    generateCombinations(hand, currCards, currIndices, 0, 0, best);  //find the best combination
+    for(int i=best.count-1; i>=0; i--){
+        int index = best.indices[i];
+        playedCards[playedCount++] = hand.removeCard(index);
+    }
 }
 
 void drawPlayerHand(Hand &h){
@@ -578,6 +686,17 @@ void drawPlayButton(Rectangle playButton){
     DrawText("PLAY", playButton.x + 62, playButton.y + 15, 25, WHITE);
 }
 
+void drawSortButtons(Rectangle rankButton, Rectangle suitButton){
+    DrawRectangleRec(rankButton, DARKBLUE);
+    DrawRectangleLinesEx(rankButton, 2, BLACK);
+    DrawText("SORT RANK", rankButton.x + 25, rankButton.y + 17, 20, WHITE);
+
+    DrawRectangleRec(suitButton, DARKBLUE);
+    DrawRectangleLinesEx(suitButton, 2, BLACK);
+    DrawText("SORT SUIT", suitButton.x + 30, suitButton.y + 17, 20, WHITE);
+
+}
+
 void Combatant::playSelected(){
     for(int i=hand.getCount()-1; i>=0; i--){
         if(hand.isSelected(i)){
@@ -597,57 +716,119 @@ int main(){
     srand(time(0)); //seeding the randomizer
 
     //hands and filling hands
-    Combatant player(PLAYER, 100);
-    player.getDP().displayDrawPile();
+    Combatant player(PLAYER, 300);
+    Combatant enemy(ENEMY, 300);
+
     player.drawTillFull();
+    enemy.drawTillFull();    
+
 
     while (!WindowShouldClose()){
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT)){
-            Rectangle playButton = {550, 420, 180, 55};
-            Vector2 mousePos = GetMousePosition();
+        Rectangle playButton = {550, 420, 180, 55};
+        Rectangle rankButton = {330, 420, 180, 55};
+        Rectangle suitButton = {770, 420, 180, 55};
 
+        Vector2 mousePos = GetMousePosition();
+
+        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT)){
+            
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
                     
                     //evaluating the player's hand
+                    cout << "\n--------PLAYER TURN--------\n" << endl;
                     Card played[5];
                     for(int i=0; i<player.getPlayedCount(); i++) played[i] = player.getPlayedCard(i);
 
                     result = evaluateHand(played, player.getPlayedCount());
+                    int damage = calcDamage(played, player.getPlayedCount(), result);
 
-                        switch(result.pType){
-                            case HIGH_CARD: cout << "HIGH CARD DETECTED!" << endl; break;
-                            case PAIR: cout << "PAIR DETECTED!" << endl; break;
-                            case TWO_PAIR: cout << "TWO PAIR DETECTED!" << endl; break;
-                            case THREE_OF_A_KIND: cout << "THREE OF A KIND DETECTED!" << endl; break;
-                            case FOUR_OF_A_KIND: cout << "FOUR OF A KIND OF A KIND DETECTED!" << endl; break;
-                            case STRAIGHT: cout << "STRAIGHT DETECTED!" << endl; break;
-                            case FLUSH: cout << "FLUSH DETECTED!" << endl; break;
-                            case FULL_HOUSE: cout << "FULL HOUSE DETECTED!" << endl; break;
-                            case STRAIGHT_FLUSH: cout << "STRAIGHT FLUSH DETECTED!" << endl; break;
-                            default: break;
+                    switch(result.pType){
+                        case HIGH_CARD: cout << "HIGH CARD DETECTED!" << endl; break;
+                        case PAIR: cout << "PAIR DETECTED!" << endl; break;
+                        case TWO_PAIR: cout << "TWO PAIR DETECTED!" << endl; break;
+                        case THREE_OF_A_KIND: cout << "THREE OF A KIND DETECTED!" << endl; break;
+                        case FOUR_OF_A_KIND: cout << "FOUR OF A KIND OF A KIND DETECTED!" << endl; break;
+                        case STRAIGHT: cout << "STRAIGHT DETECTED!" << endl; break;
+                        case FLUSH: cout << "FLUSH DETECTED!" << endl; break;
+                        case FULL_HOUSE: cout << "FULL HOUSE DETECTED!" << endl; break;
+                        case STRAIGHT_FLUSH: cout << "STRAIGHT FLUSH DETECTED!" << endl; break;
+                        default: break;
+                    }
+
+                    cout << "Scoring cards:\n";
+                    for(int i=0; i<player.getPlayedCount(); i++){
+                        if(result.scoringCard[i]){
+                            played[i].displayCard();
                         }
+                    }
+                    cout << "\nMultiplier: " << result.mult << endl;
+                    cout << "DAMAGE DEALT: " << damage << endl;
+
+                    enemy.takeDamage(damage);
+                    cout << "ENEMY HP: " << enemy.getHealth() << "/" << enemy.getMaxHealth() << endl << endl;
+
+                    //ENEMY RETALIATION
+                    if(enemy.getHealth() > 0){
+                        cout << "\n--------ENEMY TURN--------\n" << endl;
+                        enemy.enemySmartPlay();
+                        Card enemyPlayed[5];
+                        for(int i=0; i<enemy.getPlayedCount(); i++) enemyPlayed[i] = enemy.getPlayedCard(i);
+
+                        HandResult enemyResult = evaluateHand(enemyPlayed, enemy.getPlayedCount());
+                        int enemyDmg = calcDamage(enemyPlayed, enemy.getPlayedCount(), enemyResult);
+
+                        switch(enemyResult.pType){
+                        case HIGH_CARD: cout << "HIGH CARD DETECTED!" << endl; break;
+                        case PAIR: cout << "PAIR DETECTED!" << endl; break;
+                        case TWO_PAIR: cout << "TWO PAIR DETECTED!" << endl; break;
+                        case THREE_OF_A_KIND: cout << "THREE OF A KIND DETECTED!" << endl; break;
+                        case FOUR_OF_A_KIND: cout << "FOUR OF A KIND OF A KIND DETECTED!" << endl; break;
+                        case STRAIGHT: cout << "STRAIGHT DETECTED!" << endl; break;
+                        case FLUSH: cout << "FLUSH DETECTED!" << endl; break;
+                        case FULL_HOUSE: cout << "FULL HOUSE DETECTED!" << endl; break;
+                        case STRAIGHT_FLUSH: cout << "STRAIGHT FLUSH DETECTED!" << endl; break;
+                        default: break;
+                    }
 
                         cout << "Scoring cards:\n";
-                        for(int i=0; i<5; i++){
-                            if(result.scoringCard[i]){
-                                played[i].displayCard();
+                        for(int i=0; i<enemy.getPlayedCount(); i++){
+                            if(enemyResult.scoringCard[i]){
+                                enemyPlayed[i].displayCard();
                             }
                         }
-                        cout << "\nMultiplier: " << result.mult << endl << endl;
+                        cout << "\nMultiplier: " << enemyResult.mult << endl;
+                        cout << "DAMAGE DEALT: " << enemyDmg << endl;
+
+                        player.takeDamage(enemyDmg);
+                        cout << "PLAYER HP: " << player.getHealth() << "/" << player.getMaxHealth() << endl << endl;
+
+                        enemy.discardPlayed();
+                        enemy.drawTillFull();
+                    }
 
                     player.discardPlayed();
                     player.drawTillFull();
+
+                    if(enemy.getHealth() == 0){
+                        cout << "\nENEMY DEFEATED! YOU WIN!" << endl;
+                    }
+                    if(player.getHealth() == 0){
+                        cout << "\nYOU HAVE BEEN DEFEATED!" << endl;
+                    }
+
                 }
             }
+            else if(CheckCollisionPointRec(mousePos, rankButton)) player.getHand().sortByRank();
+            else if(CheckCollisionPointRec(mousePos, suitButton)) player.getHand().sortBySuit();
             else handlePlayerHandInput(player.getHand());
         }
 
         BeginDrawing();
 
         ClearBackground(DARKGREEN);
-        DrawText("PLAYER HAND", 550, 475, 20, WHITE);
+        drawSortButtons({330, 420, 180, 55}, {770, 420, 180, 55});
         drawPlayButton({550, 420, 180, 55});
         drawPlayerHand(player.getHand());
         
