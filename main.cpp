@@ -277,9 +277,10 @@ class Combatant{
     int health, maxHealth, playedCount;
     int bleedResist, bleedMeter;
     int burnResist, burnMeter;
+    int shockResist, shockMeter, stunTurns;
 
     public:
-        Combatant(CombatantType c, int h, int bR, int bnR); //constructor defined outside the class
+        Combatant(CombatantType c, int h, int bR, int bnR, int sR); //constructor defined outside the class
 
         void drawTillFull();
         void playSelected();
@@ -291,12 +292,13 @@ class Combatant{
             if(health < 0) health = 0;
         }
 
-        //lifesteal implementation
+        //hearts: lifesteal
         void heal(int amnt){
             health += amnt;
             if(health >= maxHealth) health = maxHealth;
         }
 
+        //diamonds: bleed
         void addBleed(int amount){
             if(bleedMeter < bleedResist) bleedMeter += amount;
         }
@@ -309,6 +311,7 @@ class Combatant{
             bleedResist += 5;
         }
 
+        //spades: burn
         void addBurn(int amount){
             if(burnMeter < burnResist) burnMeter += amount;
         }
@@ -318,6 +321,18 @@ class Combatant{
                 int burnDmg = maxHealth * 0.4;
                 takeDamage(burnDmg);
                 burnMeter = 0;
+            }
+        }
+
+        //clubs: shock/paralysis
+        void addShock(int amount){
+            if(shockMeter < shockResist) shockMeter += amount;
+        }
+
+        void applyShock(){
+            if(shockMeter >= shockResist){
+                stunTurns = 1;
+                shockMeter = 0;
             }
         }
 
@@ -341,6 +356,16 @@ class Combatant{
         int getBleedResist(){return bleedResist;}
         int getBurnMeter(){ return burnMeter; }
         int getBurnResist(){ return burnResist; }
+        int getShockMeter(){ return shockMeter; }
+        int getShockResist(){ return shockResist; }
+
+        bool skipTurn(){
+            if(stunTurns > 0){
+                stunTurns--;
+                return true;
+            }
+            return false;
+        }
 
         Card getPlayedCard(int index){
             if(index < 0 || index >=playedCount) return Card(); //return a NULL card
@@ -374,7 +399,7 @@ void shuffleDeck(Card deck[], int size){
 }
 
 //constructor
-Combatant::Combatant(CombatantType c, int h, int bR, int bnR): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0), bleedResist(bR),bleedMeter(0), burnResist(bnR), burnMeter(0){
+Combatant::Combatant(CombatantType c, int h, int bR, int bnR, int sR): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0), bleedResist(bR),bleedMeter(0), burnResist(bnR), burnMeter(0), shockResist(sR), shockMeter(0), stunTurns(0){
     Card deck[52];
     createDeck(deck);
     shuffleDeck(deck, 52);
@@ -696,6 +721,17 @@ void calcSpadeBurn(Card cards[], int count, HandResult result, Combatant &target
     cout << target.getCombatantName() << " HP: " << target.getHealth() << "/" << target.getMaxHealth() << endl;
 }
 
+void calcClubsShock(Card cards[], int count, HandResult result, Combatant &target){
+    for(int i=0; i<count; i++){
+        if(result.scoringCard[i] && cards[i].suit == CLUBS) target.addShock(cards[i].rank);
+    }
+
+    if(target.getShockMeter() < target.getShockResist()) return;
+    target.applyShock();
+    cout << "CLUBS PARALYSIS ACTIVATED!" << endl;
+    cout << target.getCombatantName() << " HAS BEEN STUNNED!" << endl;
+}
+
 string getHandTypeName(PokerHandType type){
     switch(type){
         case HIGH_CARD: return "HIGH CARD";
@@ -709,6 +745,45 @@ string getHandTypeName(PokerHandType type){
         case STRAIGHT_FLUSH: return "STRAIGHT FLUSH";
         default: return "";
     }
+}
+
+void performEnemyTurn(Combatant &player, Combatant &enemy, BattleState &battleState){
+    if(enemy.skipTurn()){  //check if stunned
+        cout << "\nENEMY IS STUNNED! IT CANNOT ATTACK!" << endl;
+        return;
+    }
+
+    cout << "\n--------ENEMY TURN--------\n" << endl;
+    enemy.enemySmartPlay();
+    Card enemyPlayed[5];
+
+    for(int i=0; i<enemy.getPlayedCount(); i++) enemyPlayed[i] = enemy.getPlayedCard(i);
+
+    HandResult enemyResult = evaluateHand(enemyPlayed, enemy.getPlayedCount());
+    int enemyDmg = calcDamage(enemyPlayed, enemy.getPlayedCount(), enemyResult);
+    cout << getHandTypeName(enemyResult.pType) << " DETECTED!" << endl;
+
+    cout << "Scoring cards:\n";
+    for(int i=0; i<enemy.getPlayedCount(); i++){
+        if(enemyResult.scoringCard[i]) enemyPlayed[i].displayCard();
+    }
+
+    cout << "\nMultiplier: " << enemyResult.mult << endl;
+    cout << "DAMAGE DEALT: " << enemyDmg << endl;
+    player.takeDamage(enemyDmg);
+
+    cout << "PLAYER HP: " << player.getHealth() << "/" << player.getMaxHealth() << endl << endl;
+
+    //enemy suit effects
+    calcHeartsHealing(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy);
+    calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
+    calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
+    calcClubsShock(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
+
+    if(player.getHealth() <= 0) battleState = PLAYER_LOST;
+
+    enemy.discardPlayed();
+    enemy.drawTillFull();
 }
 
 void drawHandPreview(Hand &hand){
@@ -844,8 +919,8 @@ int main(){
     srand(time(0)); //seeding the randomizer
 
     //hands and filling hands
-    Combatant player(PLAYER, 300, 10, 15);
-    Combatant enemy(ENEMY, 300, 10, 15);
+    Combatant player(PLAYER, 300, 15, 20, 20);  //ct, bleed, burn, shock
+    Combatant enemy(ENEMY, 300, 15, 20, 20);
 
     //battle state
     BattleState battleState = PLAYER_TURN;
@@ -859,12 +934,17 @@ int main(){
         Rectangle rankButton = {330, 420, 180, 55};
         Rectangle suitButton = {770, 420, 180, 55};
 
-        Vector2 mousePos = GetMousePosition();
+        Vector2 mousePos = GetMousePosition();  
 
         if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && battleState == PLAYER_TURN){
             
             if(CheckCollisionPointRec(mousePos, playButton)){
-                if(player.getHand().getSelectedCount() > 0){
+                if(player.skipTurn()){
+                    cout << "\nPLAYER IS STUNNED! YOU CAN'T PLAY THIS ROUND!" << endl;
+                    performEnemyTurn(player, enemy, battleState);
+                }
+
+                else if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
                     
                     //evaluating the player's hand
@@ -889,45 +969,18 @@ int main(){
                     enemy.takeDamage(damage);
                     cout << "ENEMY HP: " << enemy.getHealth() << "/" << enemy.getMaxHealth() << endl << endl;
 
+                    //checking suit effects
                     calcHeartsHealing(played, player.getPlayedCount(), result, player);
                     calcDiamondsBleed(played, player.getPlayedCount(), result, enemy);
                     calcSpadeBurn(played, player.getPlayedCount(), result, enemy);
+                    calcClubsShock(played, player.getPlayedCount(), result, enemy);
 
                     //check if enemy is defeat
                     if(enemy.getHealth() <= 0) battleState = PLAYER_WON;
 
                     //ENEMY RETALIATION
                     if(battleState == PLAYER_TURN){
-                        cout << "\n--------ENEMY TURN--------\n" << endl;
-                        enemy.enemySmartPlay();
-                        Card enemyPlayed[5];
-                        for(int i=0; i<enemy.getPlayedCount(); i++) enemyPlayed[i] = enemy.getPlayedCard(i);
-
-                        HandResult enemyResult = evaluateHand(enemyPlayed, enemy.getPlayedCount());
-                        int enemyDmg = calcDamage(enemyPlayed, enemy.getPlayedCount(), enemyResult);
-
-                        cout << getHandTypeName(enemyResult.pType) << " DETECTED!" << endl;
-
-                        cout << "Scoring cards:\n";
-                        for(int i=0; i<enemy.getPlayedCount(); i++){
-                            if(enemyResult.scoringCard[i]){
-                                enemyPlayed[i].displayCard();
-                            }
-                        }
-                        cout << "\nMultiplier: " << enemyResult.mult << endl;
-                        cout << "DAMAGE DEALT: " << enemyDmg << endl;
-
-                        player.takeDamage(enemyDmg);
-                        cout << "PLAYER HP: " << player.getHealth() << "/" << player.getMaxHealth() << endl << endl;
-
-                        calcHeartsHealing(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy);
-                        calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
-                        calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
-
-                        if(player.getHealth() <= 0) battleState = PLAYER_LOST;
-
-                        enemy.discardPlayed();
-                        enemy.drawTillFull();
+                        performEnemyTurn(player, enemy, battleState);
                     }
 
                     player.discardPlayed();
@@ -939,7 +992,6 @@ int main(){
                     if(battleState == PLAYER_LOST){
                         cout << "\nYOU HAVE BEEN DEFEATED!" << endl;
                     }
-
                 }
             }
             else if(CheckCollisionPointRec(mousePos, rankButton)) player.getHand().sortByRank();
