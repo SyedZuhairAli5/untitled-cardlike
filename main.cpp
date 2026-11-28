@@ -825,45 +825,6 @@ string getHandTypeName(PokerHandType type){
     }
 }
 
-void performEnemyTurn(Combatant &player, Combatant &enemy, BattleState &battleState){
-    if(enemy.skipTurn()){  //check if stunned
-        cout << "\nENEMY IS STUNNED! IT CANNOT ATTACK!" << endl;
-        return;
-    }
-
-    cout << "\n--------ENEMY TURN--------\n" << endl;
-    enemy.enemySmartPlay();
-    Card enemyPlayed[5];
-
-    for(int i=0; i<enemy.getPlayedCount(); i++) enemyPlayed[i] = enemy.getPlayedCard(i);
-
-    HandResult enemyResult = evaluateHand(enemyPlayed, enemy.getPlayedCount());
-    int enemyDmg = calcDamage(enemyPlayed, enemy.getPlayedCount(), enemyResult);
-    cout << getHandTypeName(enemyResult.pType) << " DETECTED!" << endl;
-
-    cout << "Scoring cards:\n";
-    for(int i=0; i<enemy.getPlayedCount(); i++){
-        if(enemyResult.scoringCard[i]) enemyPlayed[i].displayCard();
-    }
-
-    cout << "\nMultiplier: " << enemyResult.mult << endl;
-    cout << "DAMAGE DEALT: " << enemyDmg << endl;
-    player.takeDamage(enemyDmg);
-
-    cout << "PLAYER HP: " << player.getHealth() << "/" << player.getMaxHealth() << endl << endl;
-
-    //enemy suit effects
-    calcHeartsHealing(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy);
-    calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
-    calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy ,player);
-    calcClubsShock(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
-
-    if(player.getHealth() <= 0) battleState = PLAYER_LOST;
-
-    enemy.discardPlayed();
-    enemy.drawTillFull();
-}
-
 void drawHandPreview(Hand &hand){
     Card selectedCards[5];
     int selectedCount = hand.getSelectedCards(selectedCards);
@@ -1076,7 +1037,7 @@ int main(){
 
     Combatant enemy(ENEMY, 300, 15, 20, 20);
 
-    GameState gameState = BATTLE;
+    GameState gameState = MAIN_MENU;
     int currentEncounter = 1;
     int encounterRewards[] = {5, 7, 10};
 
@@ -1113,12 +1074,7 @@ int main(){
 
         if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == BATTLE && battleState == PLAYER_TURN){
             if(CheckCollisionPointRec(mousePos, playButton)){
-                if(player.skipTurn()){
-                    cout << "\nPLAYER IS STUNNED! YOU CAN'T PLAY THIS ROUND!" << endl;
-                    hasDiscardedThisTurn = false;
-                    if(battleState == PLAYER_LOST) gameState = RUN_LOST;
-                }
-                else if(player.getHand().getSelectedCount() > 0){
+                if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
                     showCardStartTime = GetTime();
                     battleState = PLAYER_SHOW;
@@ -1252,13 +1208,25 @@ int main(){
                 player.drawTillFull();
                 hasDiscardedThisTurn = false;
 
-                if(gameState == BATTLE) battleState = PLAYER_TURN;
+                //check if the player is stunned
+                if(gameState == BATTLE){
+                    if(player.skipTurn()){
+                        cout << "\nPLAYER IS STUNNED! PLAYER'S TURN IS SKIPPED!" << endl;
+                        cout << "ENEMY GETS AN EXTRA TURN!" << endl;
+
+                        enemy.enemySmartPlay();
+                        showCardStartTime = GetTime();
+                        battleState = ENEMY_SHOW;
+                        cout << "\nENEMY PLAYED " << enemy.getPlayedCount() << " CARDS!" << endl;
+                    }
+                    else battleState = PLAYER_TURN;
+                }
             }
         }
 
         BeginDrawing();
         ClearBackground(DARKGREEN);
-
+ 
         switch(gameState){
             case MAIN_MENU:{
                 DrawText("UNTITLED CARDLIKE", 420, 220, 45, GOLD);
