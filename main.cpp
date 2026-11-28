@@ -37,6 +37,14 @@ enum BattleState{
     PLAYER_LOST
 };
 
+enum GameState{
+    MAIN_MENU,
+    BATTLE,
+    SHOP,
+    RUN_WON,
+    RUN_LOST
+};
+
 struct Card{
     int rank;  //2-10 normal number ranks |11, 12, 13 are the jack, queen and king| 14 = ace
     Suit suit;
@@ -275,9 +283,11 @@ class Combatant{
     CombatantType ct;
     Card playedCards[5]; //where our cards get resolved
     int health, maxHealth, playedCount;
+    int coins; 
     int bleedResist, bleedMeter;
     int burnResist, burnMeter;
     int shockResist, shockMeter, stunTurns;
+    int heartUpgrade, diamondUpgrade, spadeUpgrade, clubsUpgrade;
 
     public:
         Combatant(CombatantType c, int h, int bR, int bnR, int sR); //constructor defined outside the class
@@ -359,6 +369,52 @@ class Combatant{
         int getShockMeter(){ return shockMeter; }
         int getShockResist(){ return shockResist; }
 
+        //upgrade getterss
+        int getHeartUpgrade(){return heartUpgrade;}
+        int getDiamondUpgrade(){return diamondUpgrade;}
+        int getSpadeUpgrade(){return spadeUpgrade;}
+        int getClubsUpgrade(){return clubsUpgrade;}
+
+        //purchasing upgrade
+        void upgradeHearts(){heartUpgrade++;}
+        void upgradeDiamonds(){diamondUpgrade++;}
+        void upgradeSpades(){spadeUpgrade++;}
+        void upgradeClubs(){clubsUpgrade++;}
+
+        //coin getters and setters and shop 
+        int getCoins(){return coins;}
+        void addCoins(int amount){coins += amount;}
+
+        bool spendCoins(int amount){
+            if(coins < amount)return false;
+            coins -= amount;
+            return true;
+        }
+
+        bool purchaseUpgrade(Suit suit){
+            if(!spendCoins(5)) return false;
+
+            switch(suit){
+                case HEARTS: upgradeHearts(); break;
+                case DIAMONDS: upgradeDiamonds(); break;
+                case SPADES: upgradeSpades(); break;
+                case CLUBS: upgradeClubs(); break;
+                default:
+                    addCoins(5);
+                    return false;
+            }
+            return true;
+        }
+
+        //refresh the player after a battle
+        void refreshPlayer(){
+            maxHealth += 50;
+            health = maxHealth;
+            bleedMeter = 0;
+            burnMeter = 0;
+            shockMeter = 0;
+        }
+
         bool skipTurn(){
             if(stunTurns > 0){
                 stunTurns--;
@@ -399,7 +455,7 @@ void shuffleDeck(Card deck[], int size){
 }
 
 //constructor
-Combatant::Combatant(CombatantType c, int h, int bR, int bnR, int sR): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0), bleedResist(bR),bleedMeter(0), burnResist(bnR), burnMeter(0), shockResist(sR), shockMeter(0), stunTurns(0){
+Combatant::Combatant(CombatantType c, int h, int bR, int bnR, int sR): hand(c == PLAYER?"PLAYER":"ENEMY"), ct(c), health(h), maxHealth(h), playedCount(0), coins(0),bleedResist(bR),bleedMeter(0), burnResist(bnR), burnMeter(0), shockResist(sR), shockMeter(0), stunTurns(0), heartUpgrade(0), diamondUpgrade(0), spadeUpgrade(0), clubsUpgrade(0){
     Card deck[52];
     createDeck(deck);
     shuffleDeck(deck, 52);
@@ -667,7 +723,6 @@ HandResult evaluateHand(Card cards[], int count){
                 if(cards[i].rank == pairRank) result.scoringCard[i] = true;
         }
     }
-
     return result;
 }
 
@@ -690,18 +745,23 @@ void calcHeartsHealing(Card cards[], int count, HandResult result, Combatant &at
     }
 
     if(healing == 0) return;
-
     healing *= result.mult;
     healing /= 2;
+    healing += healing * attacker.getHeartUpgrade()/4;
+
     attacker.heal(healing);
     cout << "HEARTS LIFESTEAL ACTIVATED!" << endl;
     cout << attacker.getCombatantName() << " HEALED: " << healing << " HP" << endl;
     cout << attacker.getCombatantName() << " HP: " << attacker.getHealth() << "/" << attacker.getMaxHealth() << endl;
 }
 
-void calcDiamondsBleed(Card cards[], int count, HandResult result, Combatant &target){
+void calcDiamondsBleed(Card cards[], int count, HandResult result, Combatant &attacker, Combatant &target){
     for(int i=0; i<count; i++){
-        if(result.scoringCard[i] && cards[i].suit == DIAMONDS) target.addBleed(cards[i].rank);
+        if(result.scoringCard[i] && cards[i].suit == DIAMONDS){
+            int amount = cards[i].rank;
+            amount += amount * attacker.getDiamondUpgrade()/4;
+            target.addBleed(amount);
+        }
     }
 
     if(target.getBleedMeter() < target.getBleedResist()) return;
@@ -710,9 +770,13 @@ void calcDiamondsBleed(Card cards[], int count, HandResult result, Combatant &ta
     cout << target.getCombatantName() << " HP: " << target.getHealth() << "/" << target.getMaxHealth() << endl;
 }
 
-void calcSpadeBurn(Card cards[], int count, HandResult result, Combatant &target){  //basically a stronger version of bleed but harder to proc
+void calcSpadeBurn(Card cards[], int count, HandResult result, Combatant &attacker, Combatant &target){  //basically a stronger version of bleed but harder to proc
     for(int i=0; i<count; i++){
-        if(result.scoringCard[i] && cards[i].suit == SPADES) target.addBurn(cards[i].rank);
+        if(result.scoringCard[i] && cards[i].suit == SPADES){
+            int amount = cards[i].rank;
+            amount += amount * attacker.getSpadeUpgrade()/4;
+            target.addBurn(amount);
+        }
     }
 
     if(target.getBurnMeter() < target.getBurnResist()) return;
@@ -721,9 +785,13 @@ void calcSpadeBurn(Card cards[], int count, HandResult result, Combatant &target
     cout << target.getCombatantName() << " HP: " << target.getHealth() << "/" << target.getMaxHealth() << endl;
 }
 
-void calcClubsShock(Card cards[], int count, HandResult result, Combatant &target){
+void calcClubsShock(Card cards[], int count, HandResult result, Combatant &attacker, Combatant &target){
     for(int i=0; i<count; i++){
-        if(result.scoringCard[i] && cards[i].suit == CLUBS) target.addShock(cards[i].rank);
+        if(result.scoringCard[i] && cards[i].suit == CLUBS){
+            int amount = cards[i].rank;
+            amount += amount * attacker.getClubsUpgrade()/4;
+            target.addShock(amount);
+        }
     }
 
     if(target.getShockMeter() < target.getShockResist()) return;
@@ -776,9 +844,9 @@ void performEnemyTurn(Combatant &player, Combatant &enemy, BattleState &battleSt
 
     //enemy suit effects
     calcHeartsHealing(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy);
-    calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
-    calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
-    calcClubsShock(enemyPlayed, enemy.getPlayedCount(), enemyResult, player);
+    calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
+    calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy ,player);
+    calcClubsShock(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
 
     if(player.getHealth() <= 0) battleState = PLAYER_LOST;
 
@@ -910,17 +978,28 @@ void Combatant::playSelected(){
     }
 }
 
+void startNextEncounter(Combatant &enemy, int encounter){
+    if(encounter == 2) enemy = Combatant(ENEMY, 400, 20, 25, 25);
+    else if(encounter == 3) enemy = Combatant(ENEMY, 500, 25, 30, 30);
+
+    enemy.drawTillFull();
+}
+
 //MAIN FUNCTION
 int main(){
-    HandResult result;
-
+    
     InitWindow(1280, 720, "Untitled Cardlike");
     SetTargetFPS(60);
     srand(time(0)); //seeding the randomizer
-
+    
     //hands and filling hands
-    Combatant player(PLAYER, 300, 15, 20, 20);  //ct, bleed, burn, shock
-    Combatant enemy(ENEMY, 300, 15, 20, 20);
+    Combatant player(PLAYER, 300, 15, 20, 20);  //ct, health, bleed, burn, shock
+    HandResult result;
+    Combatant enemy(ENEMY, 3, 15, 20, 20);
+
+    GameState gameState = MAIN_MENU;
+    int currentEncounter = 1;
+    int encounterRewards[] = {5, 7, 10};
 
     //battle state
     BattleState battleState = PLAYER_TURN;
@@ -928,16 +1007,30 @@ int main(){
     player.drawTillFull();
     enemy.drawTillFull();    
 
+    //testing anything here just in case
+
 
     while (!WindowShouldClose()){
         Rectangle playButton = {550, 420, 180, 55};
         Rectangle rankButton = {330, 420, 180, 55};
         Rectangle suitButton = {770, 420, 180, 55};
+        Rectangle startButton = {550, 480, 180, 55};
+        Rectangle continueButton = {550, 570, 180, 55};
+        Rectangle heartsButton = {250, 350, 350, 70};
+        Rectangle diamondsButton = {680, 350, 350, 70};
+        Rectangle spadesButton = {250, 440, 350, 70};
+        Rectangle clubsButton = {680, 440, 350, 70};
 
         Vector2 mousePos = GetMousePosition();  
 
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && battleState == PLAYER_TURN){
-            
+        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == MAIN_MENU){
+            if(CheckCollisionPointRec(mousePos, startButton)){
+                gameState = BATTLE;
+                battleState = PLAYER_TURN;
+            }
+        }
+
+        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == BATTLE && battleState == PLAYER_TURN){
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.skipTurn()){
                     cout << "\nPLAYER IS STUNNED! YOU CAN'T PLAY THIS ROUND!" << endl;
@@ -971,12 +1064,26 @@ int main(){
 
                     //checking suit effects
                     calcHeartsHealing(played, player.getPlayedCount(), result, player);
-                    calcDiamondsBleed(played, player.getPlayedCount(), result, enemy);
-                    calcSpadeBurn(played, player.getPlayedCount(), result, enemy);
-                    calcClubsShock(played, player.getPlayedCount(), result, enemy);
+                    calcDiamondsBleed(played, player.getPlayedCount(), result, player, enemy);
+                    calcSpadeBurn(played, player.getPlayedCount(), result, player ,enemy);
+                    calcClubsShock(played, player.getPlayedCount(), result, player ,enemy);
 
                     //check if enemy is defeat
-                    if(enemy.getHealth() <= 0) battleState = PLAYER_WON;
+                    if(enemy.getHealth() <= 0){
+                        battleState = PLAYER_WON;
+                        int reward = encounterRewards[currentEncounter-1];
+                        player.addCoins(reward);
+
+                        cout << "ENCOUNTER " << currentEncounter << " CLEARED!" << endl;
+                        cout << "COINS EARNED: " << reward << endl;
+                        cout << "TOTAL COINS: " << player.getCoins() << endl;
+
+                        //heal player and reset status effects after battle
+                        player.refreshPlayer();
+
+                        if(currentEncounter == 3) gameState = RUN_WON;
+                        else gameState = SHOP;
+                    }
 
                     //ENEMY RETALIATION
                     if(battleState == PLAYER_TURN){
@@ -990,6 +1097,7 @@ int main(){
                         cout << "\nENEMY DEFEATED! YOU WIN!" << endl;
                     }
                     if(battleState == PLAYER_LOST){
+                        gameState = RUN_LOST;
                         cout << "\nYOU HAVE BEEN DEFEATED!" << endl;
                     }
                 }
@@ -999,29 +1107,103 @@ int main(){
             else handlePlayerHandInput(player.getHand());
         }
 
+        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == SHOP){
+            if(CheckCollisionPointRec(mousePos, heartsButton)){
+                if(player.purchaseUpgrade(HEARTS)) cout << "HEARTS UPGRADED!" << endl;
+                else cout << "NOT ENOUGH COINS!" << endl;
+            }
+            else if(CheckCollisionPointRec(mousePos, diamondsButton)){
+                if(player.purchaseUpgrade(DIAMONDS)) cout << "DIAMONDS UPGRADED!" << endl;
+                else cout << "NOT ENOUGH COINS!" << endl;
+            }
+            else if(CheckCollisionPointRec(mousePos, spadesButton)){
+                if(player.purchaseUpgrade(SPADES)) cout << "SPADES UPGRADED!" << endl;
+                else cout << "NOT ENOUGH COINS!" << endl;
+            }
+            else if(CheckCollisionPointRec(mousePos, clubsButton)){
+                if(player.purchaseUpgrade(CLUBS)) cout << "CLUBS UPGRADED!" << endl;
+                else cout << "NOT ENOUGH COINS!" << endl;
+            }
+
+            else if(CheckCollisionPointRec(mousePos, continueButton)){
+               currentEncounter++;
+               startNextEncounter(enemy, currentEncounter);
+               battleState = PLAYER_TURN;
+               gameState = BATTLE;
+               cout << "\nSTARTING ENCOUNTER " << currentEncounter << "!" << endl;
+               cout << "PLAYER COINS: " << player.getCoins() << endl;
+            }
+        }
+
         BeginDrawing();
 
         ClearBackground(DARKGREEN);
 
-        if(battleState == PLAYER_TURN){
-            drawHandPreview(player.getHand());
-            drawSortButtons({330, 420, 180, 55}, {770, 420, 180, 55});
-            drawPlayButton({550, 420, 180, 55});
-            drawPlayerHand(player.getHand());
+        switch(gameState){
+            case MAIN_MENU:{
+                DrawText("UNTITLED CARDLIKE", 420, 220, 45, GOLD);
+                DrawRectangleRec(startButton, RED);
+                DrawRectangleLinesEx(startButton, 2, BLACK);
+                DrawText("PLAY", 575, 495, 22, WHITE);
+                break;
+            }
+
+            case BATTLE:{
+                if(gameState == BATTLE){
+                    if(battleState == PLAYER_TURN){
+                        drawHandPreview(player.getHand());
+                        drawSortButtons({330, 420, 180, 55}, {770, 420, 180, 55});
+                        drawPlayButton({550, 420, 180, 55});
+                        drawPlayerHand(player.getHand());
+                    }
+                    else if(battleState == PLAYER_LOST){
+                        DrawRectangle(0, 0, 1280, 720, Fade(BLACK, 0.7f));
+                        DrawText("DEFEAT!", 510, 280, 60, RED);
+                        DrawText("YOU HAVE BEEN DEFEATED", 405, 360, 25, WHITE);
+                    }
+                }
+                break;
+            }
+
+            case SHOP:{
+                DrawText("ENCOUNTER CLEARED!", 420, 100, 45, GOLD);
+                string coinsText = "TOTAL COINS: " + to_string(player.getCoins());
+                DrawText(coinsText.c_str(), 520, 180, 25, WHITE);
+
+                //hearts
+                DrawRectangleRec(heartsButton, MAROON);
+                DrawRectangleLinesEx(heartsButton, 2, WHITE);
+                DrawText("HEARTS - LIFESTEAL", 280, 365, 20, WHITE);
+                DrawText(("LEVEL: " + to_string(player.getHeartUpgrade())).c_str(), 280, 390, 16, WHITE);
+                //diamonds
+                DrawRectangleRec(diamondsButton, GOLD);
+                DrawRectangleLinesEx(diamondsButton, 2, WHITE);
+                DrawText("DIAMONDS - BLEED", 710, 365, 20, BLACK);
+                DrawText(("LEVEL: " + to_string(player.getDiamondUpgrade())).c_str(), 710, 390, 16, BLACK);
+                //spades
+                DrawRectangleRec(spadesButton, DARKBLUE);
+                DrawRectangleLinesEx(spadesButton, 2, WHITE);
+                DrawText("SPADES - BURN", 280, 455, 20, WHITE);
+                DrawText(("LEVEL: " + to_string(player.getSpadeUpgrade())).c_str(), 280, 480, 16, WHITE);
+                //clubs
+                DrawRectangleRec(clubsButton, BLACK);
+                DrawRectangleLinesEx(clubsButton, 2, WHITE);
+                DrawText("CLUBS - SHOCK", 710, 455, 20, WHITE);
+                DrawText(("LEVEL: " + to_string(player.getClubsUpgrade())).c_str(), 710, 480, 16, WHITE);
+                //continue
+                DrawRectangleRec(continueButton, BLUE);
+                DrawRectangleLinesEx(continueButton, 2, BLACK);
+                DrawText("CONTINUE", 575, 585, 22, WHITE);
+                break;
+            }
+
+            case RUN_WON:
+                DrawText("YOU BEAT ALL 3 ENCOUNTERS!", 290, 300, 40, GOLD); break;
+
+            case RUN_LOST:
+                 DrawText("YOUR RUN IS OVER!", 420, 300, 45, RED); break;
         }
 
-        else if(battleState == PLAYER_WON){
-            DrawRectangle(0, 0, 1280, 720, Fade(BLACK, 0.7f));
-            DrawText("VICTORY!", 490, 280, 60, GOLD);
-            DrawText("THE ENEMY HAS BEEN DEFEATED", 390, 360, 25, WHITE);
-        }
-
-        else if(battleState == PLAYER_LOST){
-            DrawRectangle(0, 0, 1280, 720, Fade(BLACK, 0.7f));
-            DrawText("DEFEAT!", 510, 280, 60, RED);
-            DrawText("YOU HAVE BEEN DEFEATED", 405, 360, 25, WHITE);
-        }
-        
         EndDrawing();
     }
 
