@@ -33,6 +33,8 @@ enum PokerHandType{
 
 enum BattleState{
     PLAYER_TURN,
+    PLAYER_SHOW,
+    ENEMY_SHOW,
     PLAYER_WON,
     PLAYER_LOST
 };
@@ -404,6 +406,14 @@ class Combatant{
                     return false;
             }
             return true;
+        }
+
+        //for the played card area thingy
+        void discardSelected(){
+            for(int i=hand.getCount()-1; i>=0; i--){
+                if(hand.isSelected(i)) discPile.push(hand.removeCard(i));
+            }
+            drawTillFull();
         }
 
         //refresh the player after a battle
@@ -859,19 +869,39 @@ void drawHandPreview(Hand &hand){
     int selectedCount = hand.getSelectedCards(selectedCards);
 
     if(selectedCount == 0){
-        DrawText("NO CARDS SELECTED", 390, 310, 22, WHITE);
+        DrawText("NO CARDS SELECTED", 490, 300, 22, WHITE);
         return;
+    }
+
+    int cardWidth = 75;
+    int cardHeight = 100;
+    int cardGap = 10;
+    int totalWidth = selectedCount * cardWidth + (selectedCount - 1) * cardGap;
+    int startX = (1280 - totalWidth) / 2;
+    int startY = 100;
+
+    for(int i=0; i<selectedCount; i++){
+        int x = startX + i * (cardWidth + cardGap);
+        int y = startY;
+
+        Rectangle cardRect = {(float)x, (float)y, (float)cardWidth, (float)cardHeight};
+        DrawRectangleRec(cardRect, WHITE);
+        DrawRectangleLinesEx(cardRect, 2, BLACK);
+        string rank = getRankName(selectedCards[i].rank);
+        string suit = getSuit(selectedCards[i].suit);
+        Color suitColor = (selectedCards[i].suit == HEARTS || selectedCards[i].suit == DIAMONDS) ? RED : BLACK;
+        DrawText(rank.c_str(), x+8, y+8, 22, BLACK);
+        DrawText(suit.c_str(), x+8, y+45, 14, suitColor);
     }
 
     HandResult preview = evaluateHand(selectedCards, selectedCount);
     int dmg = calcDamage(selectedCards, selectedCount, preview);
     string handName = getHandTypeName(preview.pType);
-
-    DrawText(handName.c_str(), 500, 285, 30, YELLOW);
+    DrawText(handName.c_str(), 500, 225, 28, YELLOW);
     string multiplier = "MULTIPLIER: x" + to_string(preview.mult);
-    DrawText(multiplier.c_str(), 500, 325, 22, WHITE);
+    DrawText(multiplier.c_str(), 500, 265, 22, WHITE);
     string damageText = "POTENTIAL DAMAGE: " + to_string(dmg);
-    DrawText(damageText.c_str(), 500, 360, 25, GREEN);
+    DrawText(damageText.c_str(), 500, 300, 25, GREEN);
 }
 
 void generateCombinations(Hand &hand, Card currCards[], int currIndices[], int currCount, int start, BestMove &best){
@@ -947,6 +977,7 @@ void drawPlayerHand(Hand &h){
     }
 }
 
+//drawing functions
 void drawPlayButton(Rectangle playButton){
     Vector2 mousePos = GetMousePosition();
     bool hovering = CheckCollisionPointRec(mousePos, playButton);
@@ -966,6 +997,52 @@ void drawSortButtons(Rectangle rankButton, Rectangle suitButton){
     DrawRectangleLinesEx(suitButton, 2, BLACK);
     DrawText("SORT SUIT", suitButton.x + 30, suitButton.y + 17, 20, WHITE);
 
+}
+
+void drawPlayedCard(Combatant &ct, int startY){
+    int cardWidth = 90;
+    int cardHeight = 120;
+    int cardGap = 15;
+    int count = ct.getPlayedCount();
+
+    if(count == 0) return;
+
+    int totalWidth = count * cardWidth + (count-1) * cardGap;
+    int startX = (1280-totalWidth)/2;
+
+    for(int i=0; i<count; i++){
+        int x = startX + i* (cardWidth+cardGap);
+        int y = startY;
+        Rectangle cardRect = {(float)x, (float)y, (float)cardWidth, (float)cardHeight};
+
+        DrawRectangleRec(cardRect, WHITE);
+        DrawRectangleLinesEx(cardRect, 2, BLACK);
+
+        Card c = ct.getPlayedCard(i);
+        string rank = getRankName(c.rank);
+        string suit = getSuit(c.suit);
+        Color suitColor = (c.suit == HEARTS || c.suit == DIAMONDS)? RED:BLACK;
+        DrawText(rank.c_str(), x+10, y+10, 25, BLACK);
+        DrawText(suit.c_str(), x+10, y+55, 16, suitColor);
+    }
+}
+
+void drawConfirmButton(Rectangle confirmButton){
+    Vector2 mousePos = GetMousePosition();
+    bool hovering = CheckCollisionPointRec(mousePos, confirmButton);
+    Color buttonColour = hovering? DARKBLUE: BLUE;
+    DrawRectangleRec(confirmButton, buttonColour);
+    DrawRectangleLinesEx(confirmButton, 2, BLACK);
+    DrawText("CONFIRM", confirmButton.x+35, confirmButton.y+15, 25, WHITE);
+}
+
+void drawDiscardButton(Rectangle discardButton){
+    Vector2 mousePos = GetMousePosition();
+    bool hovering = CheckCollisionPointRec(mousePos, discardButton);
+    Color buttonColour = hovering? DARKBLUE: BLUE;
+    DrawRectangleRec(discardButton, buttonColour);
+    DrawRectangleLinesEx(discardButton, 2, BLACK);
+    DrawText("DISCARD", discardButton.x + 35, discardButton.y + 15, 25, WHITE);
 }
 
 void Combatant::playSelected(){
@@ -995,24 +1072,26 @@ int main(){
     //hands and filling hands
     Combatant player(PLAYER, 300, 15, 20, 20);  //ct, health, bleed, burn, shock
     HandResult result;
-    Combatant enemy(ENEMY, 3, 15, 20, 20);
+    bool hasDiscardedThisTurn = false;
 
-    GameState gameState = MAIN_MENU;
+    Combatant enemy(ENEMY, 300, 15, 20, 20);
+
+    GameState gameState = BATTLE;
     int currentEncounter = 1;
     int encounterRewards[] = {5, 7, 10};
 
     //battle state
     BattleState battleState = PLAYER_TURN;
+    double showCardStartTime = 0;
+    const double CARD_SHOW_DUR = 1.5;
 
     player.drawTillFull();
     enemy.drawTillFull();    
 
-    //testing anything here just in case
-
-
     while (!WindowShouldClose()){
-        Rectangle playButton = {550, 420, 180, 55};
-        Rectangle rankButton = {330, 420, 180, 55};
+        //buttons
+        Rectangle playButton = {560, 420, 180, 55};
+        Rectangle rankButton = {140, 420, 180, 55};
         Rectangle suitButton = {770, 420, 180, 55};
         Rectangle startButton = {550, 480, 180, 55};
         Rectangle continueButton = {550, 570, 180, 55};
@@ -1020,6 +1099,8 @@ int main(){
         Rectangle diamondsButton = {680, 350, 350, 70};
         Rectangle spadesButton = {250, 440, 350, 70};
         Rectangle clubsButton = {680, 440, 350, 70};
+        Rectangle discardButton = {350, 420, 180, 55};
+        Rectangle confirmButton = {550, 420, 180, 55};
 
         Vector2 mousePos = GetMousePosition();  
 
@@ -1034,76 +1115,28 @@ int main(){
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.skipTurn()){
                     cout << "\nPLAYER IS STUNNED! YOU CAN'T PLAY THIS ROUND!" << endl;
-                    performEnemyTurn(player, enemy, battleState);
+                    hasDiscardedThisTurn = false;
+                    if(battleState == PLAYER_LOST) gameState = RUN_LOST;
                 }
-
                 else if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
-                    
-                    //evaluating the player's hand
-                    cout << "\n--------PLAYER TURN--------\n" << endl;
-                    Card played[5];
-                    for(int i=0; i<player.getPlayedCount(); i++) played[i] = player.getPlayedCard(i);
-
-                    result = evaluateHand(played, player.getPlayedCount());
-                    int damage = calcDamage(played, player.getPlayedCount(), result);
-                    
-                    cout << getHandTypeName(result.pType) << " DETECTED!" << endl;
- 
-                    cout << "Scoring cards:\n";
-                    for(int i=0; i<player.getPlayedCount(); i++){
-                        if(result.scoringCard[i]){
-                            played[i].displayCard();
-                        }
-                    }
-                    cout << "\nMultiplier: " << result.mult << endl;
-                    cout << "DAMAGE DEALT: " << damage << endl;
-
-                    enemy.takeDamage(damage);
-                    cout << "ENEMY HP: " << enemy.getHealth() << "/" << enemy.getMaxHealth() << endl << endl;
-
-                    //checking suit effects
-                    calcHeartsHealing(played, player.getPlayedCount(), result, player);
-                    calcDiamondsBleed(played, player.getPlayedCount(), result, player, enemy);
-                    calcSpadeBurn(played, player.getPlayedCount(), result, player ,enemy);
-                    calcClubsShock(played, player.getPlayedCount(), result, player ,enemy);
-
-                    //check if enemy is defeat
-                    if(enemy.getHealth() <= 0){
-                        battleState = PLAYER_WON;
-                        int reward = encounterRewards[currentEncounter-1];
-                        player.addCoins(reward);
-
-                        cout << "ENCOUNTER " << currentEncounter << " CLEARED!" << endl;
-                        cout << "COINS EARNED: " << reward << endl;
-                        cout << "TOTAL COINS: " << player.getCoins() << endl;
-
-                        //heal player and reset status effects after battle
-                        player.refreshPlayer();
-
-                        if(currentEncounter == 3) gameState = RUN_WON;
-                        else gameState = SHOP;
-                    }
-
-                    //ENEMY RETALIATION
-                    if(battleState == PLAYER_TURN){
-                        performEnemyTurn(player, enemy, battleState);
-                    }
-
-                    player.discardPlayed();
-                    player.drawTillFull();
-
-                    if(battleState == PLAYER_WON){
-                        cout << "\nENEMY DEFEATED! YOU WIN!" << endl;
-                    }
-                    if(battleState == PLAYER_LOST){
-                        gameState = RUN_LOST;
-                        cout << "\nYOU HAVE BEEN DEFEATED!" << endl;
-                    }
+                    showCardStartTime = GetTime();
+                    battleState = PLAYER_SHOW;
+                    cout << "\nPLAYER PLAYED " << player.getPlayedCount() << " CARDS!" << endl;
                 }
             }
             else if(CheckCollisionPointRec(mousePos, rankButton)) player.getHand().sortByRank();
             else if(CheckCollisionPointRec(mousePos, suitButton)) player.getHand().sortBySuit();
+            else if(CheckCollisionPointRec(mousePos, discardButton)){
+                if(!hasDiscardedThisTurn && player.getHand().getSelectedCount() > 0){
+                    player.discardSelected();
+                    hasDiscardedThisTurn = true;
+                    cout << "CARDS DISCARDED!" << endl;
+                }
+                else if(hasDiscardedThisTurn){
+                    cout << "CAN'T DISCARD AGAIN" << endl;
+                }
+            }
             else handlePlayerHandInput(player.getHand());
         }
 
@@ -1132,11 +1165,98 @@ int main(){
                gameState = BATTLE;
                cout << "\nSTARTING ENCOUNTER " << currentEncounter << "!" << endl;
                cout << "PLAYER COINS: " << player.getCoins() << endl;
+               hasDiscardedThisTurn = false;
+            }
+        }
+        //PLAYER'S CARDS HAVE BEEN DISPLAYED FOR 3 SECONDS
+        if(gameState == BATTLE && battleState == PLAYER_SHOW){
+            if(GetTime() - showCardStartTime >= CARD_SHOW_DUR){
+                cout << "\n--------PLAYER TURN--------\n" << endl;
+                Card played[5];
+                for(int i=0; i<player.getPlayedCount(); i++) played[i] = player.getPlayedCard(i);
+                
+                //EVALUATE HAND AND CALCULATE DAMAGE
+                result = evaluateHand(played, player.getPlayedCount());
+                int damage = calcDamage(played, player.getPlayedCount(), result);
+                cout << getHandTypeName(result.pType) << " DETECTED!" << endl;
+                cout << "DAMAGE DEALT: " << damage << endl;
+                enemy.takeDamage(damage);
+                cout << "ENEMY HP: " << enemy.getHealth() << "/" << enemy.getMaxHealth() << endl;
+
+                //PLAYER SUIT EFFECTS
+                calcHeartsHealing(played, player.getPlayedCount(), result, player);
+                calcDiamondsBleed(played, player.getPlayedCount(), result, player, enemy);
+                calcSpadeBurn(played, player.getPlayedCount(), result, player, enemy);
+                calcClubsShock(played, player.getPlayedCount(), result, player, enemy);
+
+                //CHECK IF ENEMY DIED
+                if(enemy.getHealth() <= 0){
+                    int reward = encounterRewards[currentEncounter-1];
+                    player.addCoins(reward);
+                    cout << "\nENCOUNTER CLEARED!" << endl;
+                    cout << "COINS EARNED: " << reward << endl;
+                    player.refreshPlayer();
+                    if(currentEncounter == 3) gameState = RUN_WON;
+                    else gameState = SHOP;
+                    player.discardPlayed();
+                    player.drawTillFull();
+                }
+
+                //ENEMY SURVIVED: PREPARE ITS TURN
+                else{
+                    player.discardPlayed();
+                    if(enemy.skipTurn()){
+                        cout << "\nENEMY IS STUNNED! IT CANNOT ATTACK!" << endl;
+                        enemy.discardPlayed();
+                        enemy.drawTillFull();
+                        player.drawTillFull();
+                        hasDiscardedThisTurn = false;
+                        battleState = PLAYER_TURN;
+                    }
+                    else{
+                        enemy.enemySmartPlay();
+                        showCardStartTime = GetTime();
+                        battleState = ENEMY_SHOW;
+                        cout << "\nENEMY PLAYED " << enemy.getPlayedCount() << " CARDS!" << endl;
+                    }
+                }
+            }
+        }
+        //ENEMY'S CARDS HAVE BEEN DISPLAYED FOR 3 SECONDS
+        else if(gameState == BATTLE && battleState == ENEMY_SHOW){
+            if(GetTime() - showCardStartTime >= CARD_SHOW_DUR){
+                cout << "\n--------ENEMY TURN--------\n" << endl;
+                Card enemyPlayed[5];
+                for(int i=0; i<enemy.getPlayedCount(); i++) enemyPlayed[i] = enemy.getPlayedCard(i);
+                
+                HandResult enemyResult = evaluateHand(enemyPlayed, enemy.getPlayedCount());
+                int enemyDmg = calcDamage(enemyPlayed, enemy.getPlayedCount(), enemyResult);
+                cout << getHandTypeName(enemyResult.pType) << " DETECTED!" << endl;
+                cout << "DAMAGE DEALT: " << enemyDmg << endl;
+                player.takeDamage(enemyDmg);
+                cout << "PLAYER HP: " << player.getHealth() << "/" << player.getMaxHealth() << endl;
+                //ENEMY SUIT EFFECTS
+                calcHeartsHealing(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy);
+                calcDiamondsBleed(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
+                calcSpadeBurn(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
+                calcClubsShock(enemyPlayed, enemy.getPlayedCount(), enemyResult, enemy, player);
+
+                if(player.getHealth() <= 0){
+                    battleState = PLAYER_LOST;
+                    gameState = RUN_LOST;
+                }
+
+                //CLEAN UP BOTH COMBATANTS' PLAYED CARDS
+                enemy.discardPlayed();
+                enemy.drawTillFull();
+                player.drawTillFull();
+                hasDiscardedThisTurn = false;
+
+                if(gameState == BATTLE) battleState = PLAYER_TURN;
             }
         }
 
         BeginDrawing();
-
         ClearBackground(DARKGREEN);
 
         switch(gameState){
@@ -1147,13 +1267,23 @@ int main(){
                 DrawText("PLAY", 575, 495, 22, WHITE);
                 break;
             }
-
             case BATTLE:{
                 if(gameState == BATTLE){
                     if(battleState == PLAYER_TURN){
                         drawHandPreview(player.getHand());
-                        drawSortButtons({330, 420, 180, 55}, {770, 420, 180, 55});
-                        drawPlayButton({550, 420, 180, 55});
+                        drawSortButtons(rankButton, suitButton);
+                        drawDiscardButton(discardButton);
+                        drawPlayButton(playButton);
+                        drawPlayerHand(player.getHand());
+                    }
+                    else if(battleState == PLAYER_SHOW){
+                        DrawText("PLAYER PLAYED", 535, 120, 30, GOLD);
+                        drawPlayedCard(player, 180);
+                        drawPlayerHand(player.getHand());
+                    }
+                    else if(battleState == ENEMY_SHOW){
+                        DrawText("ENEMY PLAYED", 535, 120, 30, RED);
+                        drawPlayedCard(enemy, 180);
                         drawPlayerHand(player.getHand());
                     }
                     else if(battleState == PLAYER_LOST){
@@ -1164,7 +1294,6 @@ int main(){
                 }
                 break;
             }
-
             case SHOP:{
                 DrawText("ENCOUNTER CLEARED!", 420, 100, 45, GOLD);
                 string coinsText = "TOTAL COINS: " + to_string(player.getCoins());
@@ -1196,17 +1325,13 @@ int main(){
                 DrawText("CONTINUE", 575, 585, 22, WHITE);
                 break;
             }
-
             case RUN_WON:
                 DrawText("YOU BEAT ALL 3 ENCOUNTERS!", 290, 300, 40, GOLD); break;
-
             case RUN_LOST:
                  DrawText("YOUR RUN IS OVER!", 420, 300, 45, RED); break;
         }
-
         EndDrawing();
     }
-
     CloseWindow();
     return 0;
 }
