@@ -370,6 +370,7 @@ class Combatant{
         int getBurnResist(){ return burnResist; }
         int getShockMeter(){ return shockMeter; }
         int getShockResist(){ return shockResist; }
+        int getStunTurns(){ return stunTurns; }  // read-only, used only for the status badge
 
         //upgrade getterss
         int getHeartUpgrade(){return heartUpgrade;}
@@ -523,27 +524,19 @@ string getSuit(Suit suit){
     }
 }
 
-void handlePlayerHandInput(Hand &h){
-    const int CARD_WIDTH = 110;
-    const int CARD_HEIGHT = 150;
-    const int CARD_GAP = 10;
-    if(h.getCount() == 0) return;
+// Defined with the UI helpers further down; declared here so input can use it too.
+Rectangle getHandCardRect(Hand &h, int index);
 
-    int totalWidth = h.getCount() * CARD_WIDTH + (h.getCount() - 1) * CARD_GAP;
-    int startX = (1280 - totalWidth)/2;
-    int baseY = 520;
+void handlePlayerHandInput(Hand &h){
+    if(h.getCount() == 0) return;
 
     Vector2 mousePos = GetMousePosition();
 
     if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT)){
         for(int i=0; i<h.getCount(); i++){
-            int x = startX + i * (CARD_WIDTH + CARD_GAP);
-            int y = baseY;
-            if(h.isSelected(i)) y-= 20;  //lift selected cards
-
-            Rectangle cardRect = {(float)x, (float)y, (float)CARD_WIDTH, (float)CARD_HEIGHT};
-
-            if(CheckCollisionPointRec(mousePos, cardRect)){  //check whether this card was clicked or not
+            // Same rectangle used for drawing, so hover/click areas always line up.
+            Rectangle cardRect = getHandCardRect(h, i);
+            if(CheckCollisionPointRec(mousePos, cardRect)){
                 h.toggleSelection(i);
                 break;
             }
@@ -825,12 +818,184 @@ string getHandTypeName(PokerHandType type){
     }
 }
 
+// ---------------------------------------------------------------------------
+// UI THEME + REUSABLE DRAWING HELPERS
+// Everything here is drawn with raylib primitives, so no image files are needed.
+// ---------------------------------------------------------------------------
+const int SCREEN_WIDTH = 1280;
+const int SCREEN_HEIGHT = 720;
+
+// Shared by input handling and drawing so a card always renders where it can be clicked.
+const int HAND_CARD_WIDTH = 110;
+const int HAND_CARD_HEIGHT = 150;
+const int HAND_CARD_GAP = 10;
+const int HAND_BASE_Y = 500;
+const int HAND_SELECT_LIFT = 20;
+
+const Color UI_BG = {18, 16, 24, 255};
+const Color UI_BG_ALT = {23, 19, 31, 255};
+const Color UI_PANEL = {33, 25, 48, 245};
+const Color UI_PANEL_DARK = {24, 18, 35, 245};
+const Color UI_ACCENT = {132, 92, 196, 255};
+const Color UI_BORDER = {205, 200, 215, 255};
+const Color UI_TEXT = {243, 238, 228, 255};
+const Color UI_MUTED = {154, 148, 170, 255};
+const Color CARD_FACE = {238, 230, 211, 255};
+const Color CARD_INK = {26, 24, 30, 255};
+const Color SUIT_RED = {190, 62, 72, 255};
+const Color HP_BACK = {54, 20, 28, 255};
+const Color HP_FILL = {186, 50, 62, 255};
+const Color UI_PINK = {214, 150, 200, 255};
+
+// Card sprite sheet: 4 rows (suit) x 13 columns (rank), each cell 48x64 px.
+// Loaded in main() after the window exists, unloaded before the window closes.
+Texture2D cardSheet;
+
+// Subtle dark checkerboard floor used behind every screen.
+void drawRetroBackground(){
+    DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, UI_BG);
+
+    const int tile = 40;
+    for(int y = 0; y < SCREEN_HEIGHT; y += tile){
+        for(int x = 0; x < SCREEN_WIDTH; x += tile){
+            if(((x/tile) + (y/tile)) % 2 == 0)
+                DrawRectangle(x, y, tile, tile, UI_BG_ALT);
+        }
+    }
+}
+
+// Dark panel with a thin light border and small corner brackets.
+void drawUIPanel(Rectangle r, Color fill){
+    DrawRectangleRec(r, fill);
+    DrawRectangleLinesEx(r, 2, UI_BORDER);
+
+    const int len = 16;
+    int x = (int)r.x;
+    int y = (int)r.y;
+    int right = (int)(r.x + r.width);
+    int bottom = (int)(r.y + r.height);
+
+    DrawLine(x, y, x + len, y, UI_ACCENT);
+    DrawLine(x, y, x, y + len, UI_ACCENT);
+    DrawLine(right - len, y, right, y, UI_ACCENT);
+    DrawLine(right, y, right, y + len, UI_ACCENT);
+    DrawLine(x, bottom, x + len, bottom, UI_ACCENT);
+    DrawLine(x, bottom - len, x, bottom, UI_ACCENT);
+    DrawLine(right - len, bottom, right, bottom, UI_ACCENT);
+    DrawLine(right, bottom - len, right, bottom, UI_ACCENT);
+}
+
+// Health bar: dark red track, brighter red fill, thin outline.
+void drawHealthBar(int x, int y, int width, int height, int current, int maxHealth){
+    DrawRectangle(x, y, width, height, HP_BACK);
+
+    if(maxHealth > 0 && current > 0){
+        float ratio = (float)current / maxHealth;
+        if(ratio > 1.0f) ratio = 1.0f;
+        DrawRectangle(x, y, (int)(width * ratio), height, HP_FILL);
+    }
+
+    DrawRectangleLines(x, y, width, height, UI_BORDER);
+}
+
+// Text helper: positions a label by its centre instead of its left edge.
+void drawCenteredText(const char* text, int centerX, int y, int fontSize, Color color){
+    DrawText(text, centerX - MeasureText(text, fontSize)/2, y, fontSize, color);
+}
+
+// Reusable button look. The rectangle itself is unchanged, so clicks still work.
+void drawUIButton(Rectangle r, const char* label, Color accent, int fontSize){
+    bool hovering = CheckCollisionPointRec(GetMousePosition(), r);
+    DrawRectangleRec(r, hovering ? Fade(accent, 0.85f) : UI_PANEL_DARK);
+    DrawRectangleLinesEx(r, 2, hovering ? UI_TEXT : accent);
+    drawCenteredText(label, (int)(r.x + r.width/2),
+                     (int)(r.y + (r.height - fontSize)/2 - 2), fontSize, UI_TEXT);
+}
+
+// Small pixel-style suit symbol made from circles and triangles.
+void drawSuitSymbol(int cx, int cy, int size, Suit suit, Color color){
+    switch(suit){
+        case HEARTS:
+            DrawCircle(cx - size/4, cy - size/6, size/4, color);
+            DrawCircle(cx + size/4, cy - size/6, size/4, color);
+            DrawTriangle({(float)(cx - size/2), (float)(cy - size/8)},
+                         {(float)(cx + size/2), (float)(cy - size/8)},
+                         {(float)cx, (float)(cy + size/2)}, color);
+            break;
+        case DIAMONDS:
+            DrawTriangle({(float)cx, (float)(cy - size/2)},
+                         {(float)(cx - size/3), (float)cy},
+                         {(float)cx, (float)(cy + size/2)}, color);
+            DrawTriangle({(float)cx, (float)(cy - size/2)},
+                         {(float)(cx + size/3), (float)cy},
+                         {(float)cx, (float)(cy + size/2)}, color);
+            break;
+        case SPADES:
+            DrawTriangle({(float)cx, (float)(cy - size/2)},
+                         {(float)(cx - size/2), (float)cy},
+                         {(float)(cx + size/2), (float)cy}, color);
+            DrawCircle(cx - size/4, cy + size/6, size/4, color);
+            DrawCircle(cx + size/4, cy + size/6, size/4, color);
+            DrawRectangle(cx - size/8, cy + size/4, size/4, size/4, color);
+            break;
+        case CLUBS:
+            DrawCircle(cx, cy - size/4, size/4, color);
+            DrawCircle(cx - size/4, cy + size/8, size/4, color);
+            DrawCircle(cx + size/4, cy + size/8, size/4, color);
+            DrawRectangle(cx - size/8, cy + size/4, size/4, size/4, color);
+            break;
+        default: break;
+    }
+}
+
+// Draws one card from the sprite sheet. Sheet layout:
+// row = suit - 1 (hearts, diamonds, spades, clubs); column = A,2..10,J,Q,K.
+void drawCardFace(int x, int y, int width, int height, Card c, bool selected){
+    Rectangle r = {(float)x, (float)y, (float)width, (float)height};
+
+    if(cardSheet.id != 0){
+        int row = (int)c.suit - 1;
+        int col = (c.rank == 14) ? 0 : c.rank - 1;
+        if(row < 0) row = 0;
+        if(row > 3) row = 3;
+        if(col < 0) col = 0;
+        if(col > 12) col = 12;
+
+        Rectangle source = {(float)(col * 48), (float)(row * 64), 48, 64};
+        Rectangle dest = {(float)x, (float)y, (float)width, (float)height};
+        DrawTexturePro(cardSheet, source, dest, {0, 0}, 0.0f, WHITE);
+    }
+    else{
+        // Fallback used if the sprite sheet could not be loaded.
+        DrawRectangleRec(r, CARD_FACE);
+        Color suitColor = (c.suit == HEARTS || c.suit == DIAMONDS) ? SUIT_RED : CARD_INK;
+        string rank = getRankName(c.rank);
+        DrawText(rank.c_str(), x + 12, y + 10, 22, suitColor);
+        drawSuitSymbol(x + width/2, y + height/2, 34, c.suit, suitColor);
+    }
+
+    if(selected) DrawRectangleRec(r, Fade(UI_ACCENT, 0.18f));
+    DrawRectangleLinesEx(r, selected ? 3 : 2, selected ? UI_ACCENT : CARD_INK);
+}
+
+// Card positions are calculated once and used by both drawing and mouse input.
+int getHandStartX(int cardCount){
+    int totalWidth = cardCount * HAND_CARD_WIDTH + (cardCount - 1) * HAND_CARD_GAP;
+    return (SCREEN_WIDTH - totalWidth)/2;
+}
+
+Rectangle getHandCardRect(Hand &h, int index){
+    int y = HAND_BASE_Y - (h.isSelected(index) ? HAND_SELECT_LIFT : 0);
+    return {(float)(getHandStartX(h.getCount()) + index * (HAND_CARD_WIDTH + HAND_CARD_GAP)),
+            (float)y, (float)HAND_CARD_WIDTH, (float)HAND_CARD_HEIGHT};
+}
+
 void drawHandPreview(Hand &hand){
     Card selectedCards[5];
     int selectedCount = hand.getSelectedCards(selectedCards);
 
     if(selectedCount == 0){
-        DrawText("NO CARDS SELECTED", 490, 300, 22, WHITE);
+        drawCenteredText("SELECT CARDS TO PLAY", 640, 215, 26, UI_MUTED);
         return;
     }
 
@@ -838,31 +1003,19 @@ void drawHandPreview(Hand &hand){
     int cardHeight = 100;
     int cardGap = 10;
     int totalWidth = selectedCount * cardWidth + (selectedCount - 1) * cardGap;
-    int startX = (1280 - totalWidth) / 2;
-    int startY = 100;
+    int startX = (SCREEN_WIDTH - totalWidth) / 2;
+    int startY = 182;
 
     for(int i=0; i<selectedCount; i++){
-        int x = startX + i * (cardWidth + cardGap);
-        int y = startY;
-
-        Rectangle cardRect = {(float)x, (float)y, (float)cardWidth, (float)cardHeight};
-        DrawRectangleRec(cardRect, WHITE);
-        DrawRectangleLinesEx(cardRect, 2, BLACK);
-        string rank = getRankName(selectedCards[i].rank);
-        string suit = getSuit(selectedCards[i].suit);
-        Color suitColor = (selectedCards[i].suit == HEARTS || selectedCards[i].suit == DIAMONDS) ? RED : BLACK;
-        DrawText(rank.c_str(), x+8, y+8, 22, BLACK);
-        DrawText(suit.c_str(), x+8, y+45, 14, suitColor);
+        drawCardFace(startX + i * (cardWidth + cardGap), startY,
+                     cardWidth, cardHeight, selectedCards[i], false);
     }
 
     HandResult preview = evaluateHand(selectedCards, selectedCount);
     int dmg = calcDamage(selectedCards, selectedCount, preview);
-    string handName = getHandTypeName(preview.pType);
-    DrawText(handName.c_str(), 500, 225, 28, YELLOW);
-    string multiplier = "MULTIPLIER: x" + to_string(preview.mult);
-    DrawText(multiplier.c_str(), 500, 265, 22, WHITE);
-    string damageText = "POTENTIAL DAMAGE: " + to_string(dmg);
-    DrawText(damageText.c_str(), 500, 300, 25, GREEN);
+    drawCenteredText(getHandTypeName(preview.pType).c_str(), 640, 300, 26, UI_ACCENT);
+    drawCenteredText(("MULTIPLIER x" + to_string(preview.mult)).c_str(), 640, 335, 20, UI_PINK);
+    drawCenteredText(("POTENTIAL DAMAGE " + to_string(dmg)).c_str(), 640, 363, 22, SUIT_RED);
 }
 
 void generateCombinations(Hand &hand, Card currCards[], int currIndices[], int currCount, int start, BestMove &best){
@@ -904,60 +1057,24 @@ void Combatant::enemySmartPlay(){
 }
 
 void drawPlayerHand(Hand &h){
-    const int CARD_WIDTH = 110;
-    const int CARD_HEIGHT = 150;
-    const int CARD_GAP = 10;
     if(h.getCount() == 0) return;
 
-    int totalWidth = h.getCount() * CARD_WIDTH + (h.getCount() - 1) * CARD_GAP;
-    int startX = (1280 - totalWidth)/2;
-    int baseY = 520;
-
-    Vector2 mousePos = GetMousePosition();
-
-    for(int i=0; i<h.getCount(); i++){  //display each card in hand
-        int x = startX + i * (CARD_WIDTH + CARD_GAP);
-        int y = baseY;
-
-        if(h.isSelected(i)) y-= 20;  //lift selected cards
-
-        Rectangle cardRect = {(float)x, (float)y, (float)CARD_WIDTH, (float)CARD_HEIGHT};
-   
-        if(h.isSelected(i)) DrawRectangleRec(cardRect, SKYBLUE);
-        else DrawRectangleRec(cardRect, WHITE);
-        DrawRectangleLinesEx(cardRect, 2, BLACK);  //outline
-
-        Card c = h.getCard(i);
-        string rank = getRankName(c.rank);
-        string suit = getSuit(c.suit);
-
-        Color suitColor = (c.suit == HEARTS || c.suit == DIAMONDS)? RED:BLACK;
-
-        DrawText(rank.c_str(), x+10, y+10, 25, BLACK);
-        DrawText(suit.c_str(), x+10, y+55, 18, suitColor);
+    for(int i=0; i<h.getCount(); i++){
+        Rectangle cardRect = getHandCardRect(h, i);
+        drawCardFace((int)cardRect.x, (int)cardRect.y,
+                     HAND_CARD_WIDTH, HAND_CARD_HEIGHT,
+                     h.getCard(i), h.isSelected(i));
     }
 }
 
 //drawing functions
 void drawPlayButton(Rectangle playButton){
-    Vector2 mousePos = GetMousePosition();
-    bool hovering = CheckCollisionPointRec(mousePos, playButton);
-
-    Color buttonColour = hovering? DARKBLUE: BLUE;
-    DrawRectangleRec(playButton, buttonColour);
-    DrawRectangleLinesEx(playButton, 2, BLACK);
-    DrawText("PLAY", playButton.x + 62, playButton.y + 15, 25, WHITE);
+    drawUIButton(playButton, "PLAY", UI_ACCENT, 25);
 }
 
 void drawSortButtons(Rectangle rankButton, Rectangle suitButton){
-    DrawRectangleRec(rankButton, DARKBLUE);
-    DrawRectangleLinesEx(rankButton, 2, BLACK);
-    DrawText("SORT RANK", rankButton.x + 25, rankButton.y + 17, 20, WHITE);
-
-    DrawRectangleRec(suitButton, DARKBLUE);
-    DrawRectangleLinesEx(suitButton, 2, BLACK);
-    DrawText("SORT SUIT", suitButton.x + 30, suitButton.y + 17, 20, WHITE);
-
+    drawUIButton(rankButton, "SORT RANK", UI_ACCENT, 17);
+    drawUIButton(suitButton, "SORT SUIT", UI_ACCENT, 17);
 }
 
 void drawPlayedCard(Combatant &ct, int startY){
@@ -969,41 +1086,148 @@ void drawPlayedCard(Combatant &ct, int startY){
     if(count == 0) return;
 
     int totalWidth = count * cardWidth + (count-1) * cardGap;
-    int startX = (1280-totalWidth)/2;
+    int startX = (SCREEN_WIDTH - totalWidth)/2;
 
     for(int i=0; i<count; i++){
-        int x = startX + i* (cardWidth+cardGap);
-        int y = startY;
-        Rectangle cardRect = {(float)x, (float)y, (float)cardWidth, (float)cardHeight};
-
-        DrawRectangleRec(cardRect, WHITE);
-        DrawRectangleLinesEx(cardRect, 2, BLACK);
-
-        Card c = ct.getPlayedCard(i);
-        string rank = getRankName(c.rank);
-        string suit = getSuit(c.suit);
-        Color suitColor = (c.suit == HEARTS || c.suit == DIAMONDS)? RED:BLACK;
-        DrawText(rank.c_str(), x+10, y+10, 25, BLACK);
-        DrawText(suit.c_str(), x+10, y+55, 16, suitColor);
+        drawCardFace(startX + i * (cardWidth + cardGap), startY,
+                     cardWidth, cardHeight, ct.getPlayedCard(i), false);
     }
 }
 
 void drawConfirmButton(Rectangle confirmButton){
-    Vector2 mousePos = GetMousePosition();
-    bool hovering = CheckCollisionPointRec(mousePos, confirmButton);
-    Color buttonColour = hovering? DARKBLUE: BLUE;
-    DrawRectangleRec(confirmButton, buttonColour);
-    DrawRectangleLinesEx(confirmButton, 2, BLACK);
-    DrawText("CONFIRM", confirmButton.x+35, confirmButton.y+15, 25, WHITE);
+    drawUIButton(confirmButton, "CONFIRM", UI_ACCENT, 22);
 }
 
 void drawDiscardButton(Rectangle discardButton){
-    Vector2 mousePos = GetMousePosition();
-    bool hovering = CheckCollisionPointRec(mousePos, discardButton);
-    Color buttonColour = hovering? DARKBLUE: BLUE;
-    DrawRectangleRec(discardButton, buttonColour);
-    DrawRectangleLinesEx(discardButton, 2, BLACK);
-    DrawText("DISCARD", discardButton.x + 35, discardButton.y + 15, 25, WHITE);
+    drawUIButton(discardButton, "DISCARD", UI_ACCENT, 22);
+}
+
+// Small labelled badge with a suit icon, used for active status effects.
+int getBadgeWidth(const char* label){
+    return 30 + MeasureText(label, 12);
+}
+
+void drawStatusBadge(int x, int y, Suit suit, const char* label, Color color){
+    int w = getBadgeWidth(label);
+    DrawRectangle(x, y, w, 20, UI_PANEL_DARK);
+    DrawRectangleLines(x, y, w, 20, color);
+    drawSuitSymbol(x + 10, y + 10, 9, suit, color);
+    DrawText(label, x + 18, y + 4, 12, UI_TEXT);
+}
+
+// UI-only memory of HP changes, so a LIFESTEAL badge can flash after healing.
+struct HPChangeWatch{
+    int lastHP;
+    double flashUntil;
+    HPChangeWatch(): lastHP(-1), flashUntil(0){}
+};
+
+void drawStatusBadges(Combatant &c, int x, int y){
+    static HPChangeWatch watches[2];
+    int slot = (c.getType() == PLAYER) ? 0 : 1;
+    HPChangeWatch &watch = watches[slot];
+
+    if(watch.lastHP < 0) watch.lastHP = c.getHealth();
+    if(c.getHealth() > watch.lastHP) watch.flashUntil = GetTime() + 1.5;
+    watch.lastHP = c.getHealth();
+
+    int bx = x;
+
+    if(GetTime() < watch.flashUntil){
+        drawStatusBadge(bx, y, HEARTS, "LIFESTEAL", SUIT_RED);
+        bx += getBadgeWidth("LIFESTEAL") + 6;
+    }
+    if(c.getBleedMeter() > 0){
+        string label = "BLEED " + to_string(c.getBleedMeter()) + "/" + to_string(c.getBleedResist());
+        drawStatusBadge(bx, y, DIAMONDS, label.c_str(), SUIT_RED);
+        bx += getBadgeWidth(label.c_str()) + 6;
+    }
+    if(c.getBurnMeter() > 0){
+        string label = "BURN " + to_string(c.getBurnMeter()) + "/" + to_string(c.getBurnResist());
+        drawStatusBadge(bx, y, SPADES, label.c_str(), UI_TEXT);
+        bx += getBadgeWidth(label.c_str()) + 6;
+    }
+    if(c.getShockMeter() > 0){
+        string label = "SHOCK " + to_string(c.getShockMeter()) + "/" + to_string(c.getShockResist());
+        drawStatusBadge(bx, y, CLUBS, label.c_str(), UI_ACCENT);
+        bx += getBadgeWidth(label.c_str()) + 6;
+    }
+    if(c.getStunTurns() > 0){
+        drawStatusBadge(bx, y, CLUBS, "STUNNED", UI_PINK);
+    }
+}
+
+void drawEnemyPanel(Combatant &enemy){
+    drawUIPanel({60, 24, 1160, 96}, UI_PANEL);
+    DrawText("ENEMY", 84, 38, 16, UI_MUTED);
+
+    string hp = to_string(enemy.getHealth()) + " / " + to_string(enemy.getMaxHealth()) + " HP";
+    DrawText(hp.c_str(), 1196 - MeasureText(hp.c_str(), 20), 36, 20, UI_TEXT);
+
+    drawStatusBadges(enemy, 84, 58);
+    drawHealthBar(84, 84, 1112, 18, enemy.getHealth(), enemy.getMaxHealth());
+}
+
+void drawPlayerInfoPanel(Combatant &player){
+    drawUIPanel({60, 656, 1160, 56}, UI_PANEL);
+    DrawText("PLAYER", 80, 661, 14, UI_MUTED);
+    drawStatusBadges(player, 145, 659);
+
+    string hp = to_string(player.getHealth()) + " / " + to_string(player.getMaxHealth()) + " HP";
+    DrawText(hp.c_str(), 80, 681, 18, UI_TEXT);
+    drawHealthBar(300, 685, 560, 16, player.getHealth(), player.getMaxHealth());
+
+    string coins = "COINS: " + to_string(player.getCoins());
+    DrawText(coins.c_str(), 890, 681, 16, UI_ACCENT);
+}
+
+// Displays the hand name / multiplier / damage of the cards currently on the table.
+// It only reads the played cards; it never changes gameplay state.
+void drawAttackInfo(Combatant &ct){
+    Card played[5];
+    int count = ct.getPlayedCount();
+    for(int i=0; i<count; i++) played[i] = ct.getPlayedCard(i);
+    if(count == 0) return;
+
+    HandResult shownResult = evaluateHand(played, count);
+    int shownDamage = calcDamage(played, count, shownResult);
+
+    drawCenteredText(getHandTypeName(shownResult.pType).c_str(), 640, 318, 24, UI_ACCENT);
+    drawCenteredText(("MULTIPLIER x" + to_string(shownResult.mult)).c_str(), 640, 350, 20, UI_PINK);
+    drawCenteredText(("DAMAGE " + to_string(shownDamage)).c_str(), 640, 378, 22, SUIT_RED);
+}
+
+void drawBattleScreen(Combatant &player, Combatant &enemy, BattleState battleState,
+                      Rectangle playButton, Rectangle rankButton,
+                      Rectangle suitButton, Rectangle discardButton){
+    drawRetroBackground();
+    drawEnemyPanel(enemy);
+    drawUIPanel({60, 140, 1160, 270}, UI_PANEL_DARK);
+
+    if(battleState == PLAYER_TURN){
+        drawHandPreview(player.getHand());
+        drawSortButtons(rankButton, suitButton);
+        drawDiscardButton(discardButton);
+        drawPlayButton(playButton);
+    }
+    else if(battleState == PLAYER_SHOW){
+        drawCenteredText("PLAYER PLAYED", 640, 152, 24, UI_ACCENT);
+        drawPlayedCard(player, 190);
+        drawAttackInfo(player);
+    }
+    else if(battleState == ENEMY_SHOW){
+        drawCenteredText("ENEMY PLAYED", 640, 152, 24, SUIT_RED);
+        drawPlayedCard(enemy, 190);
+        drawAttackInfo(enemy);
+    }
+    else if(battleState == PLAYER_LOST){
+        DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Fade(BLACK, 0.7f));
+        drawCenteredText("DEFEAT!", 640, 280, 60, SUIT_RED);
+        drawCenteredText("YOU HAVE BEEN DEFEATED", 640, 360, 25, UI_TEXT);
+    }
+
+    drawPlayerHand(player.getHand());
+    drawPlayerInfoPanel(player);
 }
 
 void Combatant::playSelected(){
@@ -1023,12 +1247,71 @@ void startNextEncounter(Combatant &enemy, int encounter){
     enemy.drawTillFull();
 }
 
+void drawMenuScreen(Rectangle startButton){
+    drawRetroBackground();
+    drawUIPanel({280, 170, 720, 420}, UI_PANEL_DARK);
+    drawCenteredText("UNTITLED CARDLIKE", 640, 230, 56, UI_TEXT);
+    DrawLine(400, 300, 880, 300, UI_ACCENT);
+    drawUIButton(startButton, "START", UI_ACCENT, 24);
+}
+
+void drawUpgradeOption(Rectangle r, const char* name, const char* description, int level, Color accent){
+    bool hover = CheckCollisionPointRec(GetMousePosition(), r);
+    drawUIPanel(r, hover ? Fade(UI_ACCENT, 0.25f) : UI_PANEL);
+
+    DrawText(name, (int)r.x + 18, (int)r.y + 10, 20, accent);
+    string lvl = "LVL " + to_string(level);
+    DrawText(lvl.c_str(), (int)(r.x + r.width - 18 - MeasureText(lvl.c_str(), 16)),
+             (int)r.y + 12, 16, UI_TEXT);
+    DrawText(description, (int)r.x + 18, (int)r.y + 40, 14, UI_MUTED);
+    DrawText("COST 5", (int)(r.x + r.width - 18 - MeasureText("COST 5", 14)),
+             (int)r.y + 41, 14, UI_ACCENT);
+}
+
+void drawShopScreen(Combatant &player, Rectangle heartsButton, Rectangle diamondsButton,
+                    Rectangle spadesButton, Rectangle clubsButton, Rectangle continueButton){
+    drawRetroBackground();
+    drawUIPanel({120, 60, 1040, 600}, UI_PANEL_DARK);
+    drawCenteredText("ENCOUNTER CLEARED", 640, 90, 40, UI_TEXT);
+
+    string coins = "COINS: " + to_string(player.getCoins());
+    drawCenteredText(coins.c_str(), 640, 145, 24, UI_ACCENT);
+    drawCenteredText("SPEND COINS ON A PERMANENT SUIT UPGRADE", 640, 185, 16, UI_MUTED);
+
+    drawUpgradeOption(heartsButton, "HEARTS - LIFESTEAL", "Heals on scoring hearts",
+                      player.getHeartUpgrade(), SUIT_RED);
+    drawUpgradeOption(diamondsButton, "DIAMONDS - BLEED", "Bleed on scoring diamonds",
+                      player.getDiamondUpgrade(), SUIT_RED);
+    drawUpgradeOption(spadesButton, "SPADES - BURN", "Burn on scoring spades",
+                      player.getSpadeUpgrade(), UI_TEXT);
+    drawUpgradeOption(clubsButton, "CLUBS - SHOCK", "Stun on scoring clubs",
+                      player.getClubsUpgrade(), UI_ACCENT);
+    drawUIButton(continueButton, "CONTINUE", UI_ACCENT, 22);
+}
+
+void drawEndScreen(bool won){
+    drawRetroBackground();
+    drawUIPanel({280, 230, 720, 260}, UI_PANEL_DARK);
+
+    if(won){
+        drawCenteredText("RUN COMPLETE", 640, 275, 44, UI_ACCENT);
+        drawCenteredText("ALL 3 ENCOUNTERS DEFEATED", 640, 350, 22, UI_TEXT);
+    }
+    else{
+        drawCenteredText("RUN OVER", 640, 275, 44, SUIT_RED);
+        drawCenteredText("YOUR JOURNEY ENDS HERE", 640, 350, 22, UI_TEXT);
+    }
+}
+
 //MAIN FUNCTION
 int main(){
     
     InitWindow(1280, 720, "Untitled Cardlike");
     SetTargetFPS(60);
     srand(time(0)); //seeding the randomizer
+
+    cardSheet = LoadTexture("assets/the52cards.png");
+    if(cardSheet.id == 0) cout << "WARNING: could not load assets/the52cards.png" << endl;
     
     //hands and filling hands
     Combatant player(PLAYER, 300, 15, 20, 20);  //ct, health, bleed, burn, shock
@@ -1044,23 +1327,24 @@ int main(){
     //battle state
     BattleState battleState = PLAYER_TURN;
     double showCardStartTime = 0;
-    const double CARD_SHOW_DUR = 1.5;
+    const double CARD_SHOW_DUR = 2.5;
 
     player.drawTillFull();
     enemy.drawTillFull();    
 
     while (!WindowShouldClose()){
         //buttons
-        Rectangle playButton = {560, 420, 180, 55};
-        Rectangle rankButton = {140, 420, 180, 55};
-        Rectangle suitButton = {770, 420, 180, 55};
+        // Four equal buttons centred as a group: total width 780, from x=250 to x=1030.
+        Rectangle rankButton = {250, 420, 180, 55};
+        Rectangle suitButton = {450, 420, 180, 55};
+        Rectangle discardButton = {650, 420, 180, 55};
+        Rectangle playButton = {850, 420, 180, 55};
         Rectangle startButton = {550, 480, 180, 55};
         Rectangle continueButton = {550, 570, 180, 55};
         Rectangle heartsButton = {250, 350, 350, 70};
         Rectangle diamondsButton = {680, 350, 350, 70};
         Rectangle spadesButton = {250, 440, 350, 70};
         Rectangle clubsButton = {680, 440, 350, 70};
-        Rectangle discardButton = {350, 420, 180, 55};
         Rectangle confirmButton = {550, 420, 180, 55};
 
         Vector2 mousePos = GetMousePosition();  
@@ -1071,8 +1355,9 @@ int main(){
                 battleState = PLAYER_TURN;
             }
         }
-
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == BATTLE && battleState == PLAYER_TURN){
+        // else-if matters: without it, the same START click is also processed as a
+        // battle click on the first frame, which can select a card immediately.
+        else if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == BATTLE && battleState == PLAYER_TURN){
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
@@ -1096,7 +1381,7 @@ int main(){
             else handlePlayerHandInput(player.getHand());
         }
 
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == SHOP){
+        else if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == SHOP){
             if(CheckCollisionPointRec(mousePos, heartsButton)){
                 if(player.purchaseUpgrade(HEARTS)) cout << "HEARTS UPGRADED!" << endl;
                 else cout << "NOT ENOUGH COINS!" << endl;
@@ -1225,81 +1510,30 @@ int main(){
         }
 
         BeginDrawing();
-        ClearBackground(DARKGREEN);
- 
-        switch(gameState){
-            case MAIN_MENU:{
-                DrawText("UNTITLED CARDLIKE", 420, 220, 45, GOLD);
-                DrawRectangleRec(startButton, RED);
-                DrawRectangleLinesEx(startButton, 2, BLACK);
-                DrawText("PLAY", 575, 495, 22, WHITE);
-                break;
-            }
-            case BATTLE:{
-                if(gameState == BATTLE){
-                    if(battleState == PLAYER_TURN){
-                        drawHandPreview(player.getHand());
-                        drawSortButtons(rankButton, suitButton);
-                        drawDiscardButton(discardButton);
-                        drawPlayButton(playButton);
-                        drawPlayerHand(player.getHand());
-                    }
-                    else if(battleState == PLAYER_SHOW){
-                        DrawText("PLAYER PLAYED", 535, 120, 30, GOLD);
-                        drawPlayedCard(player, 180);
-                        drawPlayerHand(player.getHand());
-                    }
-                    else if(battleState == ENEMY_SHOW){
-                        DrawText("ENEMY PLAYED", 535, 120, 30, RED);
-                        drawPlayedCard(enemy, 180);
-                        drawPlayerHand(player.getHand());
-                    }
-                    else if(battleState == PLAYER_LOST){
-                        DrawRectangle(0, 0, 1280, 720, Fade(BLACK, 0.7f));
-                        DrawText("DEFEAT!", 510, 280, 60, RED);
-                        DrawText("YOU HAVE BEEN DEFEATED", 405, 360, 25, WHITE);
-                    }
-                }
-                break;
-            }
-            case SHOP:{
-                DrawText("ENCOUNTER CLEARED!", 420, 100, 45, GOLD);
-                string coinsText = "TOTAL COINS: " + to_string(player.getCoins());
-                DrawText(coinsText.c_str(), 520, 180, 25, WHITE);
+        ClearBackground(UI_BG);
 
-                //hearts
-                DrawRectangleRec(heartsButton, MAROON);
-                DrawRectangleLinesEx(heartsButton, 2, WHITE);
-                DrawText("HEARTS - LIFESTEAL", 280, 365, 20, WHITE);
-                DrawText(("LEVEL: " + to_string(player.getHeartUpgrade())).c_str(), 280, 390, 16, WHITE);
-                //diamonds
-                DrawRectangleRec(diamondsButton, GOLD);
-                DrawRectangleLinesEx(diamondsButton, 2, WHITE);
-                DrawText("DIAMONDS - BLEED", 710, 365, 20, BLACK);
-                DrawText(("LEVEL: " + to_string(player.getDiamondUpgrade())).c_str(), 710, 390, 16, BLACK);
-                //spades
-                DrawRectangleRec(spadesButton, DARKBLUE);
-                DrawRectangleLinesEx(spadesButton, 2, WHITE);
-                DrawText("SPADES - BURN", 280, 455, 20, WHITE);
-                DrawText(("LEVEL: " + to_string(player.getSpadeUpgrade())).c_str(), 280, 480, 16, WHITE);
-                //clubs
-                DrawRectangleRec(clubsButton, BLACK);
-                DrawRectangleLinesEx(clubsButton, 2, WHITE);
-                DrawText("CLUBS - SHOCK", 710, 455, 20, WHITE);
-                DrawText(("LEVEL: " + to_string(player.getClubsUpgrade())).c_str(), 710, 480, 16, WHITE);
-                //continue
-                DrawRectangleRec(continueButton, BLUE);
-                DrawRectangleLinesEx(continueButton, 2, BLACK);
-                DrawText("CONTINUE", 575, 585, 22, WHITE);
+        switch(gameState){
+            case MAIN_MENU:
+                drawMenuScreen(startButton);
                 break;
-            }
+            case BATTLE:
+                drawBattleScreen(player, enemy, battleState,
+                                 playButton, rankButton, suitButton, discardButton);
+                break;
+            case SHOP:
+                drawShopScreen(player, heartsButton, diamondsButton,
+                               spadesButton, clubsButton, continueButton);
+                break;
             case RUN_WON:
-                DrawText("YOU BEAT ALL 3 ENCOUNTERS!", 290, 300, 40, GOLD); break;
+                drawEndScreen(true);
+                break;
             case RUN_LOST:
-                 DrawText("YOUR RUN IS OVER!", 420, 300, 45, RED); break;
+                drawEndScreen(false);
+                break;
         }
         EndDrawing();
     }
+    UnloadTexture(cardSheet);
     CloseWindow();
     return 0;
 }
