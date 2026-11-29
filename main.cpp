@@ -1,8 +1,27 @@
 #include "raylib.h"
+#include "rlgl.h"
 #include <iostream>
 #include <cstdlib>
 #include <ctime>
 using namespace std;
+
+// The UI is laid out in 1280x720 design space and scaled up to fill the window.
+const int DESIGN_WIDTH = 1280;
+const int DESIGN_HEIGHT = 720;
+const int SCREEN_WIDTH = 1366;
+const int SCREEN_HEIGHT = 768;
+const float UI_SCALE_X = (float)SCREEN_WIDTH / DESIGN_WIDTH;
+const float UI_SCALE_Y = (float)SCREEN_HEIGHT / DESIGN_HEIGHT;
+
+// Mouse input is converted back into design space so buttons still line up.
+Vector2 getUIMousePosition(){
+    Vector2 raw = GetMousePosition();
+    return {raw.x / UI_SCALE_X, raw.y / UI_SCALE_Y};
+}
+
+// Side tab and the reference panel it opens (in design coordinates).
+const Rectangle GUIDE_TAB = {1230, 300, 50, 120};
+const Rectangle HAND_GUIDE_PANEL = {850, 70, 420, 580};
 
 
 //ENUMS AND STRUCTS
@@ -530,7 +549,7 @@ Rectangle getHandCardRect(Hand &h, int index);
 void handlePlayerHandInput(Hand &h){
     if(h.getCount() == 0) return;
 
-    Vector2 mousePos = GetMousePosition();
+    Vector2 mousePos = getUIMousePosition();
 
     if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT)){
         for(int i=0; i<h.getCount(); i++){
@@ -822,9 +841,6 @@ string getHandTypeName(PokerHandType type){
 // UI THEME + REUSABLE DRAWING HELPERS
 // Everything here is drawn with raylib primitives, so no image files are needed.
 // ---------------------------------------------------------------------------
-const int SCREEN_WIDTH = 1280;
-const int SCREEN_HEIGHT = 720;
-
 // Shared by input handling and drawing so a card always renders where it can be clicked.
 const int HAND_CARD_WIDTH = 110;
 const int HAND_CARD_HEIGHT = 150;
@@ -836,6 +852,7 @@ const Color UI_BG = {18, 16, 24, 255};
 const Color UI_BG_ALT = {23, 19, 31, 255};
 const Color UI_PANEL = {33, 25, 48, 245};
 const Color UI_PANEL_DARK = {24, 18, 35, 245};
+const Color UI_BUTTON = {62, 48, 88, 255};  // lighter than the panels for readability
 const Color UI_ACCENT = {132, 92, 196, 255};
 const Color UI_BORDER = {205, 200, 215, 255};
 const Color UI_TEXT = {243, 238, 228, 255};
@@ -853,11 +870,11 @@ Texture2D cardSheet;
 
 // Subtle dark checkerboard floor used behind every screen.
 void drawRetroBackground(){
-    DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, UI_BG);
+    DrawRectangle(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT, UI_BG);
 
     const int tile = 40;
-    for(int y = 0; y < SCREEN_HEIGHT; y += tile){
-        for(int x = 0; x < SCREEN_WIDTH; x += tile){
+    for(int y = 0; y < DESIGN_HEIGHT; y += tile){
+        for(int x = 0; x < DESIGN_WIDTH; x += tile){
             if(((x/tile) + (y/tile)) % 2 == 0)
                 DrawRectangle(x, y, tile, tile, UI_BG_ALT);
         }
@@ -905,8 +922,8 @@ void drawCenteredText(const char* text, int centerX, int y, int fontSize, Color 
 
 // Reusable button look. The rectangle itself is unchanged, so clicks still work.
 void drawUIButton(Rectangle r, const char* label, Color accent, int fontSize){
-    bool hovering = CheckCollisionPointRec(GetMousePosition(), r);
-    DrawRectangleRec(r, hovering ? Fade(accent, 0.85f) : UI_PANEL_DARK);
+    bool hovering = CheckCollisionPointRec(getUIMousePosition(), r);
+    DrawRectangleRec(r, hovering ? Fade(accent, 0.85f) : UI_BUTTON);
     DrawRectangleLinesEx(r, 2, hovering ? UI_TEXT : accent);
     drawCenteredText(label, (int)(r.x + r.width/2),
                      (int)(r.y + (r.height - fontSize)/2 - 2), fontSize, UI_TEXT);
@@ -981,7 +998,7 @@ void drawCardFace(int x, int y, int width, int height, Card c, bool selected){
 // Card positions are calculated once and used by both drawing and mouse input.
 int getHandStartX(int cardCount){
     int totalWidth = cardCount * HAND_CARD_WIDTH + (cardCount - 1) * HAND_CARD_GAP;
-    return (SCREEN_WIDTH - totalWidth)/2;
+    return (DESIGN_WIDTH - totalWidth)/2;
 }
 
 Rectangle getHandCardRect(Hand &h, int index){
@@ -1003,7 +1020,7 @@ void drawHandPreview(Hand &hand){
     int cardHeight = 100;
     int cardGap = 10;
     int totalWidth = selectedCount * cardWidth + (selectedCount - 1) * cardGap;
-    int startX = (SCREEN_WIDTH - totalWidth) / 2;
+    int startX = (DESIGN_WIDTH - totalWidth) / 2;
     int startY = 182;
 
     for(int i=0; i<selectedCount; i++){
@@ -1086,7 +1103,7 @@ void drawPlayedCard(Combatant &ct, int startY){
     if(count == 0) return;
 
     int totalWidth = count * cardWidth + (count-1) * cardGap;
-    int startX = (SCREEN_WIDTH - totalWidth)/2;
+    int startX = (DESIGN_WIDTH - totalWidth)/2;
 
     for(int i=0; i<count; i++){
         drawCardFace(startX + i * (cardWidth + cardGap), startY,
@@ -1122,10 +1139,17 @@ struct HPChangeWatch{
     HPChangeWatch(): lastHP(-1), flashUntil(0){}
 };
 
+HPChangeWatch statusWatches[2];
+
+// Called when a new run starts so old HP values cannot trigger a false badge.
+void resetStatusWatches(){
+    statusWatches[0] = HPChangeWatch();
+    statusWatches[1] = HPChangeWatch();
+}
+
 void drawStatusBadges(Combatant &c, int x, int y){
-    static HPChangeWatch watches[2];
     int slot = (c.getType() == PLAYER) ? 0 : 1;
-    HPChangeWatch &watch = watches[slot];
+    HPChangeWatch &watch = statusWatches[slot];
 
     if(watch.lastHP < 0) watch.lastHP = c.getHealth();
     if(c.getHealth() > watch.lastHP) watch.flashUntil = GetTime() + 1.5;
@@ -1221,7 +1245,7 @@ void drawBattleScreen(Combatant &player, Combatant &enemy, BattleState battleSta
         drawAttackInfo(enemy);
     }
     else if(battleState == PLAYER_LOST){
-        DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Fade(BLACK, 0.7f));
+        DrawRectangle(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT, Fade(BLACK, 0.7f));
         drawCenteredText("DEFEAT!", 640, 280, 60, SUIT_RED);
         drawCenteredText("YOU HAVE BEEN DEFEATED", 640, 360, 25, UI_TEXT);
     }
@@ -1256,7 +1280,7 @@ void drawMenuScreen(Rectangle startButton){
 }
 
 void drawUpgradeOption(Rectangle r, const char* name, const char* description, int level, Color accent){
-    bool hover = CheckCollisionPointRec(GetMousePosition(), r);
+    bool hover = CheckCollisionPointRec(getUIMousePosition(), r);
     drawUIPanel(r, hover ? Fade(UI_ACCENT, 0.25f) : UI_PANEL);
 
     DrawText(name, (int)r.x + 18, (int)r.y + 10, 20, accent);
@@ -1289,7 +1313,7 @@ void drawShopScreen(Combatant &player, Rectangle heartsButton, Rectangle diamond
     drawUIButton(continueButton, "CONTINUE", UI_ACCENT, 22);
 }
 
-void drawEndScreen(bool won){
+void drawEndScreen(bool won, Rectangle restartButton){
     drawRetroBackground();
     drawUIPanel({280, 230, 720, 260}, UI_PANEL_DARK);
 
@@ -1301,12 +1325,57 @@ void drawEndScreen(bool won){
         drawCenteredText("RUN OVER", 640, 275, 44, SUIT_RED);
         drawCenteredText("YOUR JOURNEY ENDS HERE", 640, 350, 22, UI_TEXT);
     }
+
+    drawUIButton(restartButton, "RESTART", UI_ACCENT, 24);
+}
+
+// Side tab + slide-out panel listing all nine poker hands.
+void drawHandGuide(bool open){
+    if(open){
+        drawUIPanel(HAND_GUIDE_PANEL, UI_PANEL_DARK);
+        drawCenteredText("POKER HANDS", 1060, 84, 22, UI_ACCENT);
+
+        const char* names[9] = {"HIGH CARD", "PAIR", "TWO PAIR", "THREE OF A KIND",
+                                "STRAIGHT", "FLUSH", "FULL HOUSE", "FOUR OF A KIND",
+                                "STRAIGHT FLUSH"};
+        int mults[9] = {1, 2, 3, 4, 5, 5, 6, 8, 10};
+        int counts[9] = {1, 2, 4, 3, 5, 5, 5, 4, 5};
+
+        Card examples[9][5] = {
+            {Card(14, SPADES)},
+            {Card(7, HEARTS), Card(7, CLUBS)},
+            {Card(9, HEARTS), Card(9, DIAMONDS), Card(3, CLUBS), Card(3, SPADES)},
+            {Card(5, DIAMONDS), Card(5, CLUBS), Card(5, SPADES)},
+            {Card(5, HEARTS), Card(6, DIAMONDS), Card(7, CLUBS), Card(8, SPADES), Card(9, HEARTS)},
+            {Card(2, HEARTS), Card(6, HEARTS), Card(9, HEARTS), Card(11, HEARTS), Card(13, HEARTS)},
+            {Card(8, HEARTS), Card(8, DIAMONDS), Card(8, CLUBS), Card(13, SPADES), Card(13, HEARTS)},
+            {Card(4, HEARTS), Card(4, DIAMONDS), Card(4, CLUBS), Card(4, SPADES)},
+            {Card(9, HEARTS), Card(10, HEARTS), Card(11, HEARTS), Card(12, HEARTS), Card(13, HEARTS)}
+        };
+
+        for(int h=0; h<9; h++){
+            int y = 118 + h*57;
+            DrawText(names[h], 866, y, 14, UI_TEXT);
+            string mult = "x" + to_string(mults[h]);
+            DrawText(mult.c_str(), 1240 - MeasureText(mult.c_str(), 14), y, 14, UI_PINK);
+
+            for(int c=0; c<counts[h]; c++)
+                drawCardFace(866 + c*30, y + 18, 26, 34, examples[h][c], false);
+        }
+    }
+
+    // Draw the tab last so it stays visible on top of the open panel.
+    drawUIPanel(GUIDE_TAB, open ? Fade(UI_ACCENT, 0.5f) : UI_PANEL_DARK);
+    const string tabLetters = "HANDS";
+    for(int i=0; i<5; i++)
+        DrawText(string(1, tabLetters[i]).c_str(), GUIDE_TAB.x + 14, GUIDE_TAB.y + 24 + i*17,
+                 14, UI_TEXT);
 }
 
 //MAIN FUNCTION
 int main(){
     
-    InitWindow(1280, 720, "Untitled Cardlike");
+    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Untitled Cardlike");
     SetTargetFPS(60);
     srand(time(0)); //seeding the randomizer
 
@@ -1332,32 +1401,44 @@ int main(){
     player.drawTillFull();
     enemy.drawTillFull();    
 
+    bool showHandGuide = false;  // side tab toggles the poker-hand reference panel
+
     while (!WindowShouldClose()){
         //buttons
         // Four equal buttons centred as a group: total width 780, from x=250 to x=1030.
+        // PLAY and SORT SUIT swapped places; SORT RANK stays where it was.
         Rectangle rankButton = {250, 420, 180, 55};
-        Rectangle suitButton = {450, 420, 180, 55};
+        Rectangle playButton = {450, 420, 180, 55};
         Rectangle discardButton = {650, 420, 180, 55};
-        Rectangle playButton = {850, 420, 180, 55};
+        Rectangle suitButton = {850, 420, 180, 55};
         Rectangle startButton = {550, 480, 180, 55};
         Rectangle continueButton = {550, 570, 180, 55};
+        Rectangle restartButton = {530, 470, 220, 55};
         Rectangle heartsButton = {250, 350, 350, 70};
         Rectangle diamondsButton = {680, 350, 350, 70};
         Rectangle spadesButton = {250, 440, 350, 70};
         Rectangle clubsButton = {680, 440, 350, 70};
-        Rectangle confirmButton = {550, 420, 180, 55};
 
-        Vector2 mousePos = GetMousePosition();  
+        Vector2 mousePos = getUIMousePosition();
+        bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == MAIN_MENU){
+        // The side tab works in every game state. While the guide is open, other
+        // clicks are consumed so they cannot play cards or buy upgrades underneath.
+        if(clicked && CheckCollisionPointRec(mousePos, GUIDE_TAB)){
+            showHandGuide = !showHandGuide;
+        }
+        else if(clicked && showHandGuide){
+            // Guide open: ignore other clicks this frame.
+        }
+        // else-if matters: without it, the same START click is also processed as a
+        // battle click on the first frame, which can select a card immediately.
+        else if(clicked && gameState == MAIN_MENU){
             if(CheckCollisionPointRec(mousePos, startButton)){
                 gameState = BATTLE;
                 battleState = PLAYER_TURN;
             }
         }
-        // else-if matters: without it, the same START click is also processed as a
-        // battle click on the first frame, which can select a card immediately.
-        else if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == BATTLE && battleState == PLAYER_TURN){
+        else if(clicked && gameState == BATTLE && battleState == PLAYER_TURN){
             if(CheckCollisionPointRec(mousePos, playButton)){
                 if(player.getHand().getSelectedCount() > 0){
                     player.playSelected();
@@ -1381,7 +1462,7 @@ int main(){
             else handlePlayerHandInput(player.getHand());
         }
 
-        else if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gameState == SHOP){
+        else if(clicked && gameState == SHOP){
             if(CheckCollisionPointRec(mousePos, heartsButton)){
                 if(player.purchaseUpgrade(HEARTS)) cout << "HEARTS UPGRADED!" << endl;
                 else cout << "NOT ENOUGH COINS!" << endl;
@@ -1408,6 +1489,20 @@ int main(){
                cout << "PLAYER COINS: " << player.getCoins() << endl;
                hasDiscardedThisTurn = false;
             }
+        }
+        else if(clicked && (gameState == RUN_WON || gameState == RUN_LOST) &&
+                 CheckCollisionPointRec(mousePos, restartButton)){
+            // Full reset: same values the combatants were created with at startup.
+            player = Combatant(PLAYER, 300, 15, 20, 20);
+            enemy = Combatant(ENEMY, 300, 15, 20, 20);
+            player.drawTillFull();
+            enemy.drawTillFull();
+            currentEncounter = 1;
+            gameState = BATTLE;
+            battleState = PLAYER_TURN;
+            hasDiscardedThisTurn = false;
+            resetStatusWatches();
+            cout << "\nNEW RUN STARTED!" << endl;
         }
         //PLAYER'S CARDS HAVE BEEN DISPLAYED FOR 3 SECONDS
         if(gameState == BATTLE && battleState == PLAYER_SHOW){
@@ -1512,6 +1607,10 @@ int main(){
         BeginDrawing();
         ClearBackground(UI_BG);
 
+        // Everything is authored in 1280x720 design space and scaled to the window.
+        rlPushMatrix();
+        rlScalef(UI_SCALE_X, UI_SCALE_Y, 1.0f);
+
         switch(gameState){
             case MAIN_MENU:
                 drawMenuScreen(startButton);
@@ -1525,12 +1624,16 @@ int main(){
                                spadesButton, clubsButton, continueButton);
                 break;
             case RUN_WON:
-                drawEndScreen(true);
+                drawEndScreen(true, restartButton);
                 break;
             case RUN_LOST:
-                drawEndScreen(false);
+                drawEndScreen(false, restartButton);
                 break;
         }
+
+        drawHandGuide(showHandGuide);
+
+        rlPopMatrix();
         EndDrawing();
     }
     UnloadTexture(cardSheet);
